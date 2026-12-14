@@ -35,6 +35,12 @@ export type ActivePlanExercise = {
 	progressionValue: number;
 	trainingMaxRatio: number;
 	amrapLastSet: boolean;
+	equipment: ExerciseEquipmentType;
+	equipmentAuto: ExerciseEquipmentType;
+	equipmentOverride: ExerciseEquipmentType | null;
+	weightPerHand: boolean;
+	weightPerHandAuto: boolean;
+	weightPerHandOverride: boolean | null;
 };
 
 export type ActivePlanWorkout = {
@@ -113,6 +119,7 @@ export type SessionEntry = {
 	progressionProtocol: Protocol;
 	tier: 'T1' | 'T2' | 'T3' | null;
 	expectedRestSeconds: number;
+	weightPerHand: boolean;
 	sets: SessionSet[];
 };
 
@@ -141,6 +148,8 @@ export type WorkoutHistoryExercise = {
 	completedSets: number;
 	totalReps: number;
 	topWeightKg: number;
+	weightPerHand: boolean;
+	volumeKg: number;
 };
 
 export type WorkoutExportStatus = 'PENDING' | 'SENT' | 'FAILED';
@@ -164,6 +173,7 @@ export type WorkoutHistoryItem = {
 	stravaActivityUrl: string | null;
 	exercises: WorkoutHistoryExercise[];
 	personalRecords: PersonalRecord[];
+	achievements: Achievement[];
 };
 
 export type ExerciseProgressPoint = {
@@ -187,6 +197,7 @@ export type SeedWorkoutExerciseInput = {
 	tier?: 'T1' | 'T2' | 'T3' | null;
 	progressionValue: number;
 	weightIncrementKg?: number;
+	equipment?: ExerciseEquipmentType | null;
 };
 
 export type SeedWorkoutInput = {
@@ -206,6 +217,7 @@ export type AddExerciseToPlanInput = {
 	progressionProtocol: Protocol;
 	progressionValue: number;
 	weightIncrementKg?: number;
+	equipment?: ExerciseEquipmentType | null;
 };
 
 export type BaselineOverrideInput = {
@@ -213,15 +225,7 @@ export type BaselineOverrideInput = {
 	baseline1rmKg: number;
 };
 
-export type ExerciseEquipmentType =
-	| 'BARBELL'
-	| 'DUMBBELL'
-	| 'MACHINE'
-	| 'CABLE'
-	| 'BODYWEIGHT'
-	| 'KETTLEBELL'
-	| 'BAND'
-	| 'OTHER';
+export type ExerciseEquipmentType = EquipmentType;
 
 export type ExerciseCatalogSource = 'WGER' | 'MANUAL';
 
@@ -262,4 +266,131 @@ export type StravaSendResult = {
 	message: string;
 	activityId: string | null;
 	activityUrl: string | null;
+};
+
+export type AchievementKind =
+	| 'PR_WEIGHT'
+	| 'PR_E1RM'
+	| 'PR_EXERCISE_VOLUME'
+	| 'PR_WORKOUT_VOLUME'
+	| 'MILESTONE_ROUND'
+	| 'MILESTONE_PLATE'
+	| 'MILESTONE_LIFETIME_VOLUME'
+	| 'GOAL_COMPLETED';
+
+export type Achievement = {
+	key: string;
+	kind: AchievementKind;
+	sessionId: number;
+	achievedAt: string;
+	title: string;
+	detail: string;
+	exerciseId: number | null;
+	exerciseName: string | null;
+	valueKg: number | null;
+	previousValueKg: number | null;
+	reps: number | null;
+	goalKey: string | null;
+};
+
+export type GoalKind = 'LIFT_WEIGHT' | 'WORKOUT_VOLUME' | 'LIFETIME_VOLUME';
+
+export type GoalCategory = 'ROUND_NUMBER' | 'PLATE' | 'WORKOUT_VOLUME' | 'LIFETIME_VOLUME' | 'CUSTOM';
+
+export type Goal = {
+	key: string;
+	source: 'AUTO' | 'CUSTOM';
+	kind: GoalKind;
+	category: GoalCategory;
+	title: string;
+	unit: 'lb' | 'kg';
+	targetValue: number;
+	targetKg: number;
+	targetReps: number;
+	currentValue: number;
+	progress: number;
+	achieved: boolean;
+	achievedAt: string | null;
+	achievedSessionId: number | null;
+	exerciseId: number | null;
+	exerciseName: string | null;
+	customGoalId: number | null;
+	note: string | null;
+	createdAt: string | null;
+};
+
+export type LiftRecord = {
+	valueKg: number;
+	weightKg: number;
+	reps: number;
+	sessionId: number;
+	achievedAt: string;
+};
+
+export type ExerciseRecord = {
+	exerciseId: number;
+	exerciseName: string;
+	equipment: ExerciseEquipmentType;
+	equipmentAuto: ExerciseEquipmentType;
+	equipmentOverride: ExerciseEquipmentType | null;
+	isBarbell: boolean;
+	weightPerHand: boolean;
+	weightPerHandAuto: boolean;
+	weightPerHandOverride: boolean | null;
+	heaviest: LiftRecord | null;
+	bestEstimated1rm: LiftRecord | null;
+	bestWorkoutVolume: LiftRecord | null;
+	repMaxes: { reps: number; weightKg: number }[];
+	totalSets: number;
+	totalReps: number;
+	totalVolumeKg: number;
+	workoutCount: number;
+	firstAt: string | null;
+	lastAt: string | null;
+};
+
+export type ProgressStats = {
+	totalWorkouts: number;
+	totalSets: number;
+	totalReps: number;
+	lifetimeVolumeKg: number;
+	bestWorkoutVolumeKg: number | null;
+	bestWorkoutSessionId: number | null;
+	bestWorkoutAt: string | null;
+	bestWorkoutName: string | null;
+	achievementsLast30Days: number;
+};
+
+export type ProgressOverview = {
+	unit: 'lb' | 'kg';
+	stats: ProgressStats;
+	exerciseRecords: ExerciseRecord[];
+	goals: Goal[];
+	recentAchievements: Achievement[];
+};
+
+export type SessionRecap = {
+	sessionId: number;
+	status: 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+	finishedAt: string | null;
+	workoutName: string;
+	totalVolumeKg: number;
+	completedSets: number;
+	totalReps: number;
+	achievements: Achievement[];
+	nextGoals: Goal[];
+};
+
+export type CreateGoalInput = {
+	kind: GoalKind;
+	targetValue: number;
+	unit: 'lb' | 'kg';
+	exerciseId?: number | null;
+	targetReps?: number;
+	note?: string | null;
+};
+
+export type ExerciseOption = {
+	id: number;
+	name: string;
 };

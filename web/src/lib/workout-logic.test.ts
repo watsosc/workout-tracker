@@ -32,6 +32,7 @@ function entry(id: number, sets: SessionSet[], overrides: Partial<SessionEntry> 
 		progressionProtocol: 'BASIC',
 		tier: null,
 		expectedRestSeconds: 90,
+		weightPerHand: false,
 		sets: sets.map((s, i) => ({ ...s, setIndex: i + 1 })),
 		...overrides
 	};

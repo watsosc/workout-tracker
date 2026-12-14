@@ -11,12 +11,19 @@
 		removeDayFromActivePlan,
 		removeExerciseFromActivePlan,
 		seedPlan,
-		setActivePlan
+		setActivePlan,
+		setExerciseEquipment,
+		setExerciseWeightPerHand
 	} from '$lib/workout-api';
+	import EquipmentSelect from '$lib/components/equipment-select.svelte';
+	import WeightModeSelect from '$lib/components/weight-mode-select.svelte';
+	import { supportsWeightPerHand } from '$lib/equipment';
 	import type {
 		ActivePlan,
+		ActivePlanExercise,
 		AddExerciseToPlanInput,
 		PlanSummary,
+		ExerciseEquipmentType,
 		Protocol,
 		SeedExerciseInput,
 		SeedWorkoutExerciseInput,
@@ -47,6 +54,7 @@
 		baseline1rm: string;
 		startWeight: string;
 		progression: string;
+		equipment: ExerciseEquipmentType | null;
 	};
 
 	type GzclpDayDraft = {
@@ -64,6 +72,7 @@
 		weight: string;
 		progressionValue: string;
 		protocol: Protocol;
+		equipment: ExerciseEquipmentType | null;
 	};
 
 	type CustomDayDraft = {
@@ -112,6 +121,7 @@
 	let addExerciseWeight = $state('30');
 	let addExerciseProgression = $state('2.5');
 	let addExerciseTargetDay = $state('0');
+	let addExerciseEquipment = $state<ExerciseEquipmentType | null>(null);
 	let newDayName = $state('');
 	let weightUnit = $state<WeightUnit>('lb');
 
@@ -157,7 +167,8 @@
 			baseline1rm: '',
 			startWeight:
 				tier === 'T3' ? formatDisplayWeight(roundDisplayWeightToValidStep(convertKgToUnit(30, weightUnit))) : '0',
-			progression: formatDisplayWeight(validIncrementInDisplayUnit())
+			progression: formatDisplayWeight(validIncrementInDisplayUnit()),
+			equipment: null
 		};
 	}
 
@@ -178,7 +189,8 @@
 			reps: '10',
 			weight: formatDisplayWeight(roundDisplayWeightToValidStep(convertKgToUnit(40, weightUnit))),
 			progressionValue: formatDisplayWeight(validIncrementInDisplayUnit()),
-			protocol: 'BASIC'
+			protocol: 'BASIC',
+			equipment: null
 		};
 	}
 
@@ -811,7 +823,8 @@
 					: '0',
 			progression: formatDisplayWeight(
 				roundDisplayWeightToValidStep(convertKgToUnit(progressionKg, weightUnit))
-			)
+			),
+			equipment: null
 		});
 
 		gzclpDays = [
@@ -960,7 +973,8 @@
 						progressionProtocol: protocol,
 						tier: exercise.tier,
 						progressionValue: progression,
-						weightIncrementKg: validIncrementKg()
+						weightIncrementKg: validIncrementKg(),
+						equipment: exercise.equipment
 					});
 				}
 
@@ -1043,7 +1057,8 @@
 							parseNonNegativeFloat(row.progressionValue, `${row.name} progression`),
 							weightUnit
 						),
-						weightIncrementKg: validIncrementKg()
+						weightIncrementKg: validIncrementKg(),
+						equipment: row.equipment
 					});
 				}
 
@@ -1129,13 +1144,34 @@
 					parseNonNegativeFloat(addExerciseProgression, 'Progression step'),
 					weightUnit
 				),
-				weightIncrementKg: validIncrementKg()
+				weightIncrementKg: validIncrementKg(),
+				equipment: addExerciseEquipment
 			};
 
 			await addExerciseToActivePlan(input);
 			addExerciseName = '';
 			addExerciseBaseline = '';
+			addExerciseEquipment = null;
 		}, 'Added exercise to active plan');
+	}
+
+	async function changeActiveExerciseWeightMode(ex: ActivePlanExercise, perHand: boolean | null) {
+		let message = '';
+		await runAction(async () => {
+			message = await setExerciseWeightPerHand(ex.exerciseId, perHand);
+		});
+		if (message) pushToast(message, 'success');
+	}
+
+	async function changeActiveExerciseEquipment(
+		ex: ActivePlanExercise,
+		equipment: ExerciseEquipmentType | null
+	) {
+		let message = '';
+		await runAction(async () => {
+			message = await setExerciseEquipment(ex.exerciseId, equipment);
+		});
+		if (message) pushToast(message, 'success');
 	}
 
 	async function addDayToExistingPlan() {
@@ -1435,6 +1471,13 @@
 											/>
 										</label>
 										<label>
+											Equipment
+											<EquipmentSelect
+												value={ex.equipment}
+												onchange={(v) => (gzclpDays[dayIndex].exercises[exIndex].equipment = v)}
+											/>
+										</label>
+										<label>
 											Tier
 											<select
 												bind:value={gzclpDays[dayIndex].exercises[exIndex].tier}
@@ -1593,6 +1636,13 @@
 											<input bind:value={customDays[dayIndex].exercises[i].name} />
 										</label>
 										<label>
+											Equipment
+											<EquipmentSelect
+												value={row.equipment}
+												onchange={(v) => (customDays[dayIndex].exercises[i].equipment = v)}
+											/>
+										</label>
+										<label>
 											Baseline 1RM ({weightUnitLabel(weightUnit)})
 											<input
 												type="number"
@@ -1697,6 +1747,10 @@
 			<label>
 				Exercise name
 				<input bind:value={addExerciseName} />
+			</label>
+			<label>
+				Equipment
+				<EquipmentSelect value={addExerciseEquipment} onchange={(v) => (addExerciseEquipment = v)} />
 			</label>
 			<label>
 				Tier / protocol
@@ -1810,6 +1864,26 @@
 										Exercise
 										<input value={ex.exerciseName} readonly />
 									</label>
+									<label>
+										Equipment
+										<EquipmentSelect
+											value={ex.equipmentOverride}
+											detected={ex.equipmentAuto}
+											disabled={loading}
+											onchange={(v) => changeActiveExerciseEquipment(ex, v)}
+										/>
+									</label>
+									{#if supportsWeightPerHand(ex.equipment)}
+										<label>
+											Weight logged
+											<WeightModeSelect
+												value={ex.weightPerHandOverride}
+												detected={ex.weightPerHandAuto}
+												disabled={loading}
+												onchange={(v) => changeActiveExerciseWeightMode(ex, v)}
+											/>
+										</label>
+									{/if}
 									<label>
 										Tier / protocol
 										<input value={activeTierProtocolLabel(ex.tier, ex.progressionProtocol)} readonly />

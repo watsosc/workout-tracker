@@ -56,6 +56,19 @@ A **cost-first, single-user workout tracker** built for fast iteration and near-
 - Total volume chart (overall + per day of current plan)
 - History with per-workout and per-exercise summaries
 
+### Records & goals (`/progress`)
+- **Personal records** per exercise: heaviest lift, estimated 1RM, best 1/3/5/8/10-rep weights, most volume in a workout
+- **Workout records**: most weight lifted in a single workout (all sets × reps) and lifetime total
+- **Auto goals** (always pointing at the next rung):
+  - Round numbers: 25/50/75/100 lb then every 50 lb (kg: every 10 to 100, then every 25)
+  - Full plates on barbell lifts: 135/225/315/405… lb (kg: 60/100/140…)
+  - Next best-workout volume and lifetime-volume milestones (1k, 2.5k, 5k, 10k, 25k…)
+- **Exercise equipment** (Barbell, Dumbbell, Machine, Cable, Kettlebell, Bodyweight, Band, Other): set when creating a plan, adding an exercise, in the current plan layout, or on `/progress`. Defaults to auto-detect from the exercise catalog/name. Barbell lifts get plate goals, plates-per-side and warm-ups (web + iOS, via the `equipmentType` field).
+- **Per-hand dumbbell weights**: dumbbell (and paired kettlebell) weights are logged per hand, so volume counts both implements (×2). Weight records and milestones stay per hand. Single-implement moves (goblet squat, pullover, KB swing) default to total weight; override per exercise.
+- **Custom goals**: lift X for N reps, workout volume, lifetime volume (with optional note)
+- **Celebrations**: "on the line" hints during a set, live PR toasts, post-workout recap with next goals, PR badges in History
+- Records are *derived* from logged sets (replayed chronologically), so they backfill existing history and can't drift; only custom goals are stored
+
 ---
 
 ## Tech stack
@@ -76,11 +89,13 @@ workout-app/
 │       ├── schema.py         # GraphQL queries/mutations
 │       ├── models.py         # SQLAlchemy models
 │       ├── progression.py    # Progression engine
+│       ├── records.py        # PRs, milestones, goals (derived from sets)
 │       └── db.py             # DB session + sqlite migrations
 ├── web/                      # SvelteKit frontend
 │   └── src/routes/
 │       ├── workout/
 │       ├── plan/
+│       ├── progress/
 │       ├── analytics/
 │       ├── history/
 │       └── settings/
@@ -192,7 +207,7 @@ Tests (everything at once: `./scripts/test-all.sh`):
 
 | Suite | Command | Covers |
 |---|---|---|
-| Backend | `cd backend && pip install '.[dev]' && python -m pytest` | GraphQL API, progression, auth, migrations-era behaviour |
+| Backend | `cd backend && pip install '.[dev]' && python -m pytest` | GraphQL API, progression, auth, migrations-era behaviour, records/goals/equipment |
 | Web unit | `cd web && npm test` | plate/warm-up math, in-workout set logic |
 | Web e2e | `cd web && npx playwright install chromium && npm run test:e2e` | real browser against a throwaway backend: sign-in, full workout, history edit/delete, empty workout |
 | iOS unit | `xcodebuild test -project ios/WorkoutTrackerIOS.xcodeproj -scheme WorkoutTrackerIOS -destination 'platform=iOS Simulator,name=iPhone 17'` | local workout model, upload queue (stubbed network), old-data compatibility |
@@ -226,6 +241,7 @@ Notes:
 - `/` redirects to `/workout`
 - `/workout` active session + workout start
 - `/plan` create/edit plan
+- `/progress` personal records, milestones, auto + custom goals, recent wins
 - `/analytics` charts and trends
 - `/history` workout/exercise history + Strava send actions
 - `/settings` units, 1RM updates, reset actions, Strava connect/disconnect + auto-send toggle (default off), delete plan

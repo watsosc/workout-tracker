@@ -661,3 +661,97 @@ query SessionHeartRateSamples($sessionId: Int!, $limit: Int!) {
   }
 }
 ```
+
+---
+
+## 25) Records, milestones and goals overview
+
+All records are derived from completed sets. `unit` (`lb` | `kg`) controls milestone ladders and labels.
+
+```graphql
+query ProgressOverview {
+  progressOverview(unit: "lb", recentLimit: 20) {
+    stats { totalWorkouts lifetimeVolumeKg bestWorkoutVolumeKg bestWorkoutAt achievementsLast30Days }
+    exerciseRecords {
+      exerciseName
+      equipment          # effective: override or auto-detected
+      equipmentOverride  # null = auto-detect
+      heaviest { weightKg reps achievedAt }
+      bestEstimated1rm { valueKg weightKg reps }
+      repMaxes { reps weightKg }
+    }
+    goals { key source category title targetValue currentValue progress achieved achievedAt }
+    recentAchievements { kind title detail achievedAt }
+  }
+}
+```
+
+---
+
+## 26) Achievements for one workout (works mid-workout for live PRs)
+
+```graphql
+query SessionRecap($sessionId: Int!) {
+  sessionRecap(sessionId: $sessionId, unit: "lb") {
+    status
+    totalVolumeKg
+    achievements { key kind title detail goalKey }
+    nextGoals { title currentValue targetValue progress }
+  }
+}
+```
+
+`workoutHistory(limit:, unit:)` also returns `achievements` per workout.
+
+---
+
+## 27) Custom goals
+
+```graphql
+mutation {
+  createGoal(input: { kind: LIFT_WEIGHT, exerciseId: 1, targetValue: 225, targetReps: 5, unit: "lb", note: "Two plates for five" }) {
+    ok
+    message
+    goal { key title progress }
+  }
+}
+```
+
+Kinds: `LIFT_WEIGHT` (needs `exerciseId`), `WORKOUT_VOLUME`, `LIFETIME_VOLUME`. Goals already satisfied by history are rejected.
+
+```graphql
+mutation { deleteGoal(goalId: 1) { ok message } }
+```
+
+---
+
+## 28) Exercise equipment
+
+Equipment is per exercise: `BARBELL`, `DUMBBELL`, `MACHINE`, `CABLE`, `KETTLEBELL`, `BODYWEIGHT`, `BAND`, `OTHER`.
+When unset it is auto-detected from the linked catalog item or the exercise name. Barbell lifts get plate goals (135/225/315…).
+
+```graphql
+mutation { setExerciseEquipment(exerciseId: 5, equipment: DUMBBELL) { ok message } }
+mutation { setExerciseEquipment(exerciseId: 5, equipment: null) { ok message } }   # back to auto-detect
+```
+
+`equipment` is also accepted on `SeedPlanWorkoutExerciseInput` and `AddExerciseToActivePlanInput`, and `activePlan` exercises return `equipment`, `equipmentAuto`, `equipmentOverride`.
+
+---
+
+## 29) Per-hand dumbbell weights
+
+For `DUMBBELL` / `KETTLEBELL` exercises the logged weight can be per hand (two implements), in which case
+all volume figures (records, workout/lifetime totals, history, analytics, Strava) count it twice.
+Weight records and milestones stay per hand.
+
+Defaults: dumbbells are per hand except single-implement moves (goblet, pullover); kettlebells are total
+unless the name says "double". Other equipment is always total.
+
+```graphql
+mutation { setExerciseWeightPerHand(exerciseId: 7, perHand: false) { ok message } }   # null = default
+```
+
+Exposed as `weightPerHand` / `weightPerHandAuto` / `weightPerHandOverride` on `activePlan` exercises and
+`progressOverview.exerciseRecords`; `weightPerHand` on session entries; `weightPerHand` + `volumeKg` on
+`workoutHistory` exercises.

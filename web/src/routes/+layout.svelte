@@ -8,6 +8,7 @@
 	const navItems = [
 		{ href: '/workout', label: 'Workout' },
 		{ href: '/plan', label: 'Plan' },
+		{ href: '/progress', label: 'Progress' },
 		{ href: '/analytics', label: 'Analytics' },
 		{ href: '/history', label: 'History' },
 		{ href: '/settings', label: 'Settings' }

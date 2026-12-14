@@ -3,13 +3,19 @@ import type {
 	ActivePlan,
 	AddExerciseToPlanInput,
 	BaselineOverrideInput,
+	CreateGoalInput,
 	Dashboard,
 	ExerciseCatalogMatch,
 	PlanSummary,
+	ExerciseEquipmentType,
+	ExerciseOption,
 	ExerciseProgressPoint,
+	Goal,
 	HeartRateSample,
+	ProgressOverview,
 	SeedExerciseInput,
 	SeedWorkoutInput,
+	SessionRecap,
 	StravaAuthStart,
 	StravaConnection,
 	StravaSendResult,
@@ -74,6 +80,12 @@ const activePlanQuery = `
 					progressionValue
 					trainingMaxRatio
 					amrapLastSet
+					equipment
+					equipmentAuto
+					equipmentOverride
+					weightPerHand
+					weightPerHandAuto
+					weightPerHandOverride
 				}
 			}
 		}
@@ -121,6 +133,7 @@ const SESSION_FIELDS = `
 				progressionProtocol
 				tier
 				expectedRestSeconds
+				weightPerHand
 				sets {
 					id
 					setIndex
@@ -149,9 +162,189 @@ const activeSessionQuery = `
 	}
 `;
 
+const ACHIEVEMENT_FIELDS = `
+	fragment AchievementFields on AchievementType {
+		key
+		kind
+		sessionId
+		achievedAt
+		title
+		detail
+		exerciseId
+		exerciseName
+		valueKg
+		previousValueKg
+		reps
+		goalKey
+	}
+`;
+
+const GOAL_FIELDS = `
+	fragment GoalFields on GoalType {
+		key
+		source
+		kind
+		category
+		title
+		unit
+		targetValue
+		targetKg
+		targetReps
+		currentValue
+		progress
+		achieved
+		achievedAt
+		achievedSessionId
+		exerciseId
+		exerciseName
+		customGoalId
+		note
+		createdAt
+	}
+`;
+
+const LIFT_RECORD_FIELDS = `
+	fragment LiftRecordFields on LiftRecordType {
+		valueKg
+		weightKg
+		reps
+		sessionId
+		achievedAt
+	}
+`;
+
+const progressOverviewQuery = `
+	query ProgressOverview($unit: String!) {
+		progressOverview(unit: $unit, recentLimit: 60) {
+			unit
+			stats {
+				totalWorkouts
+				totalSets
+				totalReps
+				lifetimeVolumeKg
+				bestWorkoutVolumeKg
+				bestWorkoutSessionId
+				bestWorkoutAt
+				bestWorkoutName
+				achievementsLast30Days
+			}
+			exerciseRecords {
+				exerciseId
+				exerciseName
+				equipment
+				equipmentAuto
+				equipmentOverride
+				isBarbell
+				weightPerHand
+				weightPerHandAuto
+				weightPerHandOverride
+				heaviest {
+					...LiftRecordFields
+				}
+				bestEstimated1rm {
+					...LiftRecordFields
+				}
+				bestWorkoutVolume {
+					...LiftRecordFields
+				}
+				repMaxes {
+					reps
+					weightKg
+				}
+				totalSets
+				totalReps
+				totalVolumeKg
+				workoutCount
+				firstAt
+				lastAt
+			}
+			goals {
+				...GoalFields
+			}
+			recentAchievements {
+				...AchievementFields
+			}
+		}
+	}
+	${ACHIEVEMENT_FIELDS}
+	${GOAL_FIELDS}
+	${LIFT_RECORD_FIELDS}
+`;
+
+const sessionRecapQuery = `
+	query SessionRecap($sessionId: Int!, $unit: String!) {
+		sessionRecap(sessionId: $sessionId, unit: $unit) {
+			sessionId
+			status
+			finishedAt
+			workoutName
+			totalVolumeKg
+			completedSets
+			totalReps
+			achievements {
+				...AchievementFields
+			}
+			nextGoals {
+				...GoalFields
+			}
+		}
+	}
+	${ACHIEVEMENT_FIELDS}
+	${GOAL_FIELDS}
+`;
+
+const exercisesQuery = `
+	query Exercises {
+		exercises {
+			id
+			name
+		}
+	}
+`;
+
+const createGoalMutation = `
+	mutation CreateGoal($input: CreateGoalInput!) {
+		createGoal(input: $input) {
+			ok
+			message
+			goal {
+				...GoalFields
+			}
+		}
+	}
+	${GOAL_FIELDS}
+`;
+
+const deleteGoalMutation = `
+	mutation DeleteGoal($goalId: Int!) {
+		deleteGoal(goalId: $goalId) {
+			ok
+			message
+		}
+	}
+`;
+
+const setExerciseWeightPerHandMutation = `
+	mutation SetExerciseWeightPerHand($exerciseId: Int!, $perHand: Boolean) {
+		setExerciseWeightPerHand(exerciseId: $exerciseId, perHand: $perHand) {
+			ok
+			message
+		}
+	}
+`;
+
+const setExerciseEquipmentMutation = `
+	mutation SetExerciseEquipment($exerciseId: Int!, $equipment: GQLEquipmentType) {
+		setExerciseEquipment(exerciseId: $exerciseId, equipment: $equipment) {
+			ok
+			message
+		}
+	}
+`;
+
 const historyQuery = `
-	query History($limit: Int!) {
-		workoutHistory(limit: $limit) {
+	query History($limit: Int!, $unit: String!) {
+		workoutHistory(limit: $limit, unit: $unit) {
 			sessionId
 			planRunId
 			finishedAt
@@ -174,6 +367,11 @@ const historyQuery = `
 				completedSets
 				totalReps
 				topWeightKg
+				weightPerHand
+				volumeKg
+			}
+			achievements {
+				...AchievementFields
 			}
 			personalRecords {
 				exerciseName
@@ -184,6 +382,7 @@ const historyQuery = `
 			}
 		}
 	}
+	${ACHIEVEMENT_FIELDS}
 `;
 
 const progressQuery = `
@@ -504,9 +703,70 @@ export async function fetchActiveSession(): Promise<WorkoutSession | null> {
 	return data.activeWorkoutSession;
 }
 
-export async function fetchWorkoutHistory(limit = 20): Promise<WorkoutHistoryItem[]> {
-	const data = await gql<{ workoutHistory: WorkoutHistoryItem[] }>(historyQuery, { limit });
+export async function fetchWorkoutHistory(
+	limit = 20,
+	unit: 'lb' | 'kg' = 'lb'
+): Promise<WorkoutHistoryItem[]> {
+	const data = await gql<{ workoutHistory: WorkoutHistoryItem[] }>(historyQuery, { limit, unit });
 	return data.workoutHistory;
+}
+
+export async function fetchProgressOverview(unit: 'lb' | 'kg'): Promise<ProgressOverview> {
+	const data = await gql<{ progressOverview: ProgressOverview }>(progressOverviewQuery, { unit });
+	return data.progressOverview;
+}
+
+export async function fetchSessionRecap(
+	sessionId: number,
+	unit: 'lb' | 'kg'
+): Promise<SessionRecap | null> {
+	const data = await gql<{ sessionRecap: SessionRecap | null }>(sessionRecapQuery, {
+		sessionId,
+		unit
+	});
+	return data.sessionRecap;
+}
+
+export async function fetchExercises(): Promise<ExerciseOption[]> {
+	const data = await gql<{ exercises: ExerciseOption[] }>(exercisesQuery);
+	return data.exercises;
+}
+
+export async function createGoal(input: CreateGoalInput): Promise<Goal> {
+	const data = await gql<{ createGoal: MutationResult & { goal: Goal | null } }>(createGoalMutation, {
+		input
+	});
+	if (!data.createGoal.ok || !data.createGoal.goal) throw new Error(data.createGoal.message);
+	return data.createGoal.goal;
+}
+
+export async function deleteGoal(goalId: number): Promise<void> {
+	const data = await gql<{ deleteGoal: MutationResult }>(deleteGoalMutation, { goalId });
+	if (!data.deleteGoal.ok) throw new Error(data.deleteGoal.message);
+}
+
+export async function setExerciseWeightPerHand(
+	exerciseId: number,
+	perHand: boolean | null
+): Promise<string> {
+	const data = await gql<{ setExerciseWeightPerHand: MutationResult }>(
+		setExerciseWeightPerHandMutation,
+		{ exerciseId, perHand }
+	);
+	if (!data.setExerciseWeightPerHand.ok) throw new Error(data.setExerciseWeightPerHand.message);
+	return data.setExerciseWeightPerHand.message;
+}
+
+export async function setExerciseEquipment(
+	exerciseId: number,
+	equipment: ExerciseEquipmentType | null
+): Promise<string> {
+	const data = await gql<{ setExerciseEquipment: MutationResult }>(setExerciseEquipmentMutation, {
+		exerciseId,
+		equipment
+	});
+	if (!data.setExerciseEquipment.ok) throw new Error(data.setExerciseEquipment.message);
+	return data.setExerciseEquipment.message;
 }
 
 export async function fetchExerciseProgress(

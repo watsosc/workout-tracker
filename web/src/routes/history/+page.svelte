@@ -11,9 +11,12 @@
 	} from '$lib/workout-api';
 	import { pushToast } from '$lib/toast';
 	import HeartRateChart from '$lib/components/heart-rate-chart.svelte';
+	import AchievementList from '$lib/components/achievement-list.svelte';
+	import { sortAchievements } from '$lib/progress';
 	import type { HeartRateSample, StravaConnection, WorkoutHistoryItem } from '$lib/types';
 	import {
 		convertUnitToKg,
+		convertKgToUnit,
 		displayWeightFromKg,
 		formatDate,
 		getPreferredWeightUnit,
@@ -40,7 +43,7 @@
 	}
 
 	function volumeLabel(valueKg: number): string {
-		return `${displayWeightFromKg(valueKg, weightUnit)} ${weightUnitLabel(weightUnit)}`;
+		return `${Math.round(convertKgToUnit(valueKg, weightUnit)).toLocaleString()} ${weightUnitLabel(weightUnit)}`;
 	}
 
 	function loadLabel(valueKg: number): string {
@@ -63,7 +66,10 @@
 
 
 	async function loadHistory() {
-		const [items, strava] = await Promise.all([fetchWorkoutHistory(120), fetchStravaConnection()]);
+		const [items, strava] = await Promise.all([
+			fetchWorkoutHistory(120, weightUnit),
+			fetchStravaConnection()
+		]);
 		history = items;
 		stravaConnection = strava;
 		heartRateBySession = {};
@@ -200,6 +206,10 @@
 		weightUnit = getPreferredWeightUnit();
 		const offWeightUnit = onWeightUnitChange((unit) => {
 			weightUnit = unit;
+			// Achievement text includes the unit, so refresh just the history rows.
+			void fetchWorkoutHistory(120, unit)
+				.then((items) => (history = items))
+				.catch(() => {});
 		});
 
 		(async () => {
@@ -311,6 +321,11 @@
 						</section>
 					{/if}
 
+					{#if item.achievements.length > 0}
+						<section class="wins" aria-label="Records set in this workout">
+							<AchievementList items={sortAchievements(item.achievements)} compact />
+						</section>
+					{/if}
 					{#if item.heartRateSampleCount > 0}
 						<section class="hr-section">
 							{#if heartRateLoadingBySession[item.sessionId]}
@@ -335,6 +350,7 @@
 									<th>Sets</th>
 									<th>Total reps</th>
 									<th>Top weight</th>
+									<th>Volume</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -348,7 +364,11 @@
 										</td>
 										<td>{exercise.completedSets}</td>
 										<td>{exercise.totalReps}</td>
-										<td>{loadLabel(exercise.topWeightKg)}</td>
+										<td>
+											{loadLabel(exercise.topWeightKg)}
+											{#if exercise.weightPerHand}<span class="subtle per-hand">per hand</span>{/if}
+										</td>
+										<td>{volumeLabel(exercise.volumeKg)}</td>
 									</tr>
 								{/each}
 							</tbody>
@@ -455,6 +475,10 @@
 		gap: 0.45rem;
 	}
 
+	.wins {
+		display: grid;
+	}
+
 	.hr-chart-wrap {
 		display: grid;
 		padding: 0.4rem;
@@ -478,6 +502,11 @@
 
 	tbody tr:last-child td {
 		border-bottom: none;
+	}
+
+	.per-hand {
+		display: block;
+		font-size: 0.78rem;
 	}
 
 	@media (max-width: 740px) {

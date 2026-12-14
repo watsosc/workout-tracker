@@ -82,6 +82,12 @@ class WorkoutExportStatus(str, enum.Enum):
     FAILED = "FAILED"
 
 
+class GoalKind(str, enum.Enum):
+    LIFT_WEIGHT = "LIFT_WEIGHT"
+    WORKOUT_VOLUME = "WORKOUT_VOLUME"
+    LIFETIME_VOLUME = "LIFETIME_VOLUME"
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -384,6 +390,42 @@ class WorkoutExport(Base):
     remote_activity_url: Mapped[str | None] = mapped_column(String(220), nullable=True)
     payload_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(800), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class Goal(Base):
+    """User-defined goal. Auto goals (round numbers, plates, volume) are derived, not stored.
+
+    Achievement status is derived from logged sets so it can never drift out of sync with history.
+    """
+
+    __tablename__ = "goals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[GoalKind] = mapped_column(Enum(GoalKind))
+    exercise_id: Mapped[int | None] = mapped_column(ForeignKey("exercises.id"), nullable=True, index=True)
+    # Target expressed in the unit the user chose, so "225 lb" stays exactly 225 lb.
+    target_value: Mapped[float] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(4), default="lb")
+    target_reps: Mapped[int] = mapped_column(Integer, default=1)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class UserExerciseSetting(Base):
+    __tablename__ = "user_exercise_settings"
+    __table_args__ = (UniqueConstraint("user_id", "exercise_id", name="uq_user_exercise_setting"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id"), index=True)
+    # None = auto-detect from catalog equipment / exercise name.
+    equipment_type: Mapped[EquipmentType | None] = mapped_column(Enum(EquipmentType), nullable=True)
+    # Dumbbell/kettlebell weight logged per hand (two implements -> volume counts double).
+    # None = default for the equipment.
+    weight_per_hand: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

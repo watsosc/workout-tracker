@@ -96,6 +96,11 @@ test('full workout: log, adjust, undo, skip, add, finish, then edit and delete f
 		await page.getByRole('button', { name: 'Finish workout' }).click();
 		await expect(toast(page, 'Workout finished')).toBeVisible();
 		await expect(page.getByText('Day B')).toBeVisible(); // plan advanced
+		// Post-workout recap (first workout ever: nothing to beat, but milestones still count).
+		const recap = page.locator('section.recap');
+		await expect(recap).toBeVisible();
+		await expect(recap.getByText('Lifted')).toBeVisible();
+		await expect(recap.getByRole('link', { name: /All records & goals/ })).toBeVisible();
 	});
 
 	await test.step('edit the workout in history (latest, so progression is recalculated)', async () => {

@@ -33,6 +33,8 @@ from .models import (
     ExerciseCatalogItem,
     ExerciseCatalogSource,
     ExerciseTier,
+    Goal,
+    GoalKind,
     HeartRateSample,
     EquipmentType,
     OAuthConnection,
@@ -63,6 +65,7 @@ from .progression import (
     exercise_prescription,
     initial_weight_for_template,
 )
+from . import records as rec
 from .strava import (
     StravaError,
     build_authorize_url,
@@ -216,6 +219,7 @@ class SessionExerciseEntryType:
     tier: GQLExerciseTier | None
     equipment_type: GQLEquipmentType | None
     expected_rest_seconds: int
+    weight_per_hand: bool
     sets: list[SessionSetType]
 
 
@@ -304,6 +308,144 @@ class WorkoutHistoryExerciseType:
     completed_sets: int
     total_reps: int
     top_weight_kg: float
+    weight_per_hand: bool
+    volume_kg: float
+
+
+@strawberry.enum
+class GQLGoalKind(enum.Enum):
+    LIFT_WEIGHT = "LIFT_WEIGHT"
+    WORKOUT_VOLUME = "WORKOUT_VOLUME"
+    LIFETIME_VOLUME = "LIFETIME_VOLUME"
+
+
+@strawberry.type
+class AchievementType:
+    key: str
+    kind: str
+    session_id: int
+    achieved_at: datetime
+    title: str
+    detail: str
+    exercise_id: int | None
+    exercise_name: str | None
+    value_kg: float | None
+    previous_value_kg: float | None
+    reps: int | None
+    goal_key: str | None
+
+
+@strawberry.type
+class GoalType:
+    key: str
+    source: str
+    kind: GQLGoalKind
+    category: str
+    title: str
+    unit: str
+    target_value: float
+    target_kg: float
+    target_reps: int
+    current_value: float
+    progress: float
+    achieved: bool
+    achieved_at: datetime | None
+    achieved_session_id: int | None
+    exercise_id: int | None
+    exercise_name: str | None
+    custom_goal_id: int | None
+    note: str | None
+    created_at: datetime | None
+
+
+@strawberry.type
+class LiftRecordType:
+    value_kg: float
+    weight_kg: float
+    reps: int
+    session_id: int
+    achieved_at: datetime
+
+
+@strawberry.type
+class RepMaxType:
+    reps: int
+    weight_kg: float
+
+
+@strawberry.type
+class ExerciseRecordType:
+    exercise_id: int
+    exercise_name: str
+    equipment: GQLEquipmentType
+    equipment_auto: GQLEquipmentType
+    equipment_override: GQLEquipmentType | None
+    is_barbell: bool
+    weight_per_hand: bool
+    weight_per_hand_auto: bool
+    weight_per_hand_override: bool | None
+    heaviest: LiftRecordType | None
+    best_estimated_1rm: LiftRecordType | None
+    best_workout_volume: LiftRecordType | None
+    rep_maxes: list[RepMaxType]
+    total_sets: int
+    total_reps: int
+    total_volume_kg: float
+    workout_count: int
+    first_at: datetime | None
+    last_at: datetime | None
+
+
+@strawberry.type
+class ProgressStatsType:
+    total_workouts: int
+    total_sets: int
+    total_reps: int
+    lifetime_volume_kg: float
+    best_workout_volume_kg: float | None
+    best_workout_session_id: int | None
+    best_workout_at: datetime | None
+    best_workout_name: str | None
+    achievements_last_30_days: int
+
+
+@strawberry.type
+class ProgressOverviewType:
+    unit: str
+    stats: ProgressStatsType
+    exercise_records: list[ExerciseRecordType]
+    goals: list[GoalType]
+    recent_achievements: list[AchievementType]
+
+
+@strawberry.type
+class SessionRecapType:
+    session_id: int
+    status: GQLWorkoutSessionStatus
+    finished_at: datetime | None
+    workout_name: str
+    total_volume_kg: float
+    completed_sets: int
+    total_reps: int
+    achievements: list[AchievementType]
+    next_goals: list[GoalType]
+
+
+@strawberry.input
+class CreateGoalInput:
+    kind: GQLGoalKind
+    target_value: float
+    unit: str = "lb"
+    exercise_id: int | None = None
+    target_reps: int = 1
+    note: str | None = None
+
+
+@strawberry.type
+class GoalMutationResult:
+    ok: bool
+    message: str
+    goal: GoalType | None
 
 
 @strawberry.type
@@ -326,6 +468,7 @@ class WorkoutHistoryItemType:
     strava_activity_url: str | None
     exercises: list[WorkoutHistoryExerciseType]
     personal_records: list[PersonalRecordType]
+    achievements: list[AchievementType]
 
 
 @strawberry.type
@@ -349,6 +492,12 @@ class PlanExerciseType:
     progression_value: float
     training_max_ratio: float
     amrap_last_set: bool
+    equipment: GQLEquipmentType
+    equipment_auto: GQLEquipmentType
+    equipment_override: GQLEquipmentType | None
+    weight_per_hand: bool
+    weight_per_hand_auto: bool
+    weight_per_hand_override: bool | None
 
 
 @strawberry.type
@@ -405,6 +554,8 @@ class SeedPlanWorkoutExerciseInput:
     training_max_ratio: float | None = None
     amrap_last_set: bool | None = None
     weight_increment_kg: float | None = None
+    # None = auto-detect from the exercise name (and leave any earlier choice alone).
+    equipment: GQLEquipmentType | None = None
 
 
 @strawberry.input
@@ -442,6 +593,7 @@ class AddExerciseToActivePlanInput:
     training_max_ratio: float | None = None
     amrap_last_set: bool | None = None
     weight_increment_kg: float | None = None
+    equipment: GQLEquipmentType | None = None
 
 
 @strawberry.input
@@ -797,6 +949,23 @@ def _ensure_strava_access_token(session, user_id: int, connection: OAuthConnecti
     return updated.access_token
 
 
+def _sets_volume_kg(
+    session,
+    user_id: int,
+    entries: list[SessionExerciseEntry],
+    completed_sets: list[SessionSet],
+) -> float:
+    """Weight x reps, doubled for exercises whose weight is logged per hand."""
+    exercise_by_entry = {e.id: e.exercise_id for e in entries}
+    infos = rec.load_exercise_infos(session, user_id, set(exercise_by_entry.values()))
+    total = 0.0
+    for s in completed_sets:
+        info = infos.get(exercise_by_entry.get(s.entry_id, -1))
+        multiplier = info.load_multiplier if info else 1
+        total += (s.weight_kg or 0.0) * float(s.reps_completed or 0) * multiplier
+    return total
+
+
 def _build_strava_activity_payload(session, workout_session: WorkoutSession) -> dict[str, object]:
     workout = _get_optional(session, PlanWorkout, workout_session.plan_workout_id)
     run = _get_optional(session, PlanRun, workout_session.plan_run_id)
@@ -812,7 +981,7 @@ def _build_strava_activity_payload(session, workout_session: WorkoutSession) -> 
     ).all()
 
     completed_rows = [x for x in set_rows if x.completed]
-    total_volume_kg = sum((x.weight_kg or 0.0) * float(x.reps_completed or 0) for x in completed_rows)
+    total_volume_kg = _sets_volume_kg(session, workout_session.user_id, entry_rows, completed_rows)
     total_set_duration_seconds = sum(int(x.duration_seconds or 0) for x in completed_rows)
 
     elapsed_seconds = 0
@@ -1352,102 +1521,58 @@ def _delete_plan_cascade(session, plan: Plan) -> None:
     session.execute(delete(Plan).where(Plan.id == plan.id))
 
 
-def _exercise_equipment(session, exercise: Exercise | None) -> GQLEquipmentType | None:
-    if not exercise or not exercise.catalog_item_id:
+def _exercise_equipment(session, exercise: Exercise | None, user_id: int) -> GQLEquipmentType | None:
+    """Equipment for plate math / warm-ups: the user's choice, else catalog or name detection.
+
+    Null when genuinely unknown, so clients keep their fallback (T1/T2 lifts assumed barbell).
+    """
+    if not exercise:
         return None
-    item = session.get(ExerciseCatalogItem, exercise.catalog_item_id)
-    return _map_equipment_type(item.equipment_type) if item else None
+    info = rec.load_exercise_infos(session, user_id, [exercise.id]).get(exercise.id)
+    if info is None:
+        return None
+    if info.equipment_override is None and info.equipment_auto == EquipmentType.OTHER.value:
+        return None
+    return GQLEquipmentType(info.equipment)
 
 
-def _epley_1rm(weight_kg: float, reps: int) -> float:
-    # Same formula as _estimated_1rm_from_sets so PRs line up with the analytics charts.
-    return weight_kg * (1.0 + (reps / 30.0))
+def _personal_records_from_analysis(
+    analysis: rec.Analysis, session_ids: set[int]
+) -> dict[int, list[PersonalRecordType]]:
+    """Heaviest-weight and est. 1RM PRs per session, taken from the shared records engine.
+
+    The records engine replays every completed set chronologically, so web records, goals and
+    these PRs always agree. An exercise's first-ever session is not a PR (nothing to beat).
+    """
+    kinds = {
+        rec.PR_WEIGHT: GQLPersonalRecordKind.WEIGHT,
+        rec.PR_E1RM: GQLPersonalRecordKind.ESTIMATED_1RM,
+    }
+    out: dict[int, list[PersonalRecordType]] = {sid: [] for sid in session_ids}
+    for a in analysis.achievements:
+        kind = kinds.get(a.kind)
+        if kind is None or a.session_id not in out or a.exercise_id is None:
+            continue
+        out[a.session_id].append(
+            PersonalRecordType(
+                exercise_id=a.exercise_id,
+                exercise_name=a.exercise_name or f"Exercise {a.exercise_id}",
+                kind=kind,
+                value_kg=round(a.value_kg or 0.0, 2),
+                reps=int(a.reps or 0),
+                previous_kg=round(a.previous_value_kg or 0.0, 2),
+            )
+        )
+    return out
 
 
 def _personal_records_for_sessions(
     session, user_id: int, session_ids: set[int]
 ) -> dict[int, list[PersonalRecordType]]:
-    """Find PRs set in the given completed sessions.
-
-    Replays every completed set in chronological order, tracking the running best per exercise.
-    A session sets a PR when it beats everything before it. An exercise's first-ever session is
-    not counted (nothing to beat).
-    """
-    out: dict[int, list[PersonalRecordType]] = {sid: [] for sid in session_ids}
+    """Find PRs set in the given completed sessions (see `_personal_records_from_analysis`)."""
     if not session_ids:
-        return out
-
-    rows = session.execute(
-        select(
-            WorkoutSession.id,
-            SessionExerciseEntry.exercise_id,
-            SessionSet.weight_kg,
-            SessionSet.reps_completed,
-        )
-        .join(SessionExerciseEntry, SessionExerciseEntry.session_id == WorkoutSession.id)
-        .join(SessionSet, SessionSet.entry_id == SessionExerciseEntry.id)
-        .where(
-            and_(
-                WorkoutSession.user_id == user_id,
-                WorkoutSession.status == WorkoutSessionStatus.COMPLETED,
-                SessionSet.completed.is_(True),
-                SessionSet.weight_kg > 0,
-                SessionSet.reps_completed > 0,
-            )
-        )
-        .order_by(WorkoutSession.finished_at.asc(), WorkoutSession.id.asc())
-    ).all()
-
-    # session_id -> exercise_id -> (best_weight, reps_at_best_weight, best_e1rm, reps_at_best_e1rm)
-    per_session: dict[int, dict[int, list[float]]] = {}
-    session_order: list[int] = []
-    for sid, exercise_id, weight, reps in rows:
-        if sid not in per_session:
-            per_session[sid] = {}
-            session_order.append(sid)
-        best = per_session[sid].setdefault(exercise_id, [0.0, 0, 0.0, 0])
-        if weight > best[0] or (weight == best[0] and reps > best[1]):
-            best[0], best[1] = weight, reps
-        e1rm = _epley_1rm(weight, reps)
-        if e1rm > best[2]:
-            best[2], best[3] = e1rm, reps
-
-    eps = 1e-6
-    best_weight: dict[int, float] = {}
-    best_e1rm: dict[int, float] = {}
-    names: dict[int, str] = {}
-    for sid in session_order:
-        for exercise_id, (weight, weight_reps, e1rm, e1rm_reps) in per_session[sid].items():
-            seen_before = exercise_id in best_weight
-            if sid in out and seen_before:
-                if exercise_id not in names:
-                    exercise = session.get(Exercise, exercise_id)
-                    names[exercise_id] = exercise.name if exercise else f"Exercise {exercise_id}"
-                if weight > best_weight[exercise_id] + eps:
-                    out[sid].append(
-                        PersonalRecordType(
-                            exercise_id=exercise_id,
-                            exercise_name=names[exercise_id],
-                            kind=GQLPersonalRecordKind.WEIGHT,
-                            value_kg=round(weight, 2),
-                            reps=int(weight_reps),
-                            previous_kg=round(best_weight[exercise_id], 2),
-                        )
-                    )
-                if e1rm > best_e1rm[exercise_id] + eps:
-                    out[sid].append(
-                        PersonalRecordType(
-                            exercise_id=exercise_id,
-                            exercise_name=names[exercise_id],
-                            kind=GQLPersonalRecordKind.ESTIMATED_1RM,
-                            value_kg=round(e1rm, 2),
-                            reps=int(e1rm_reps),
-                            previous_kg=round(best_e1rm[exercise_id], 2),
-                        )
-                    )
-            best_weight[exercise_id] = max(best_weight.get(exercise_id, 0.0), weight)
-            best_e1rm[exercise_id] = max(best_e1rm.get(exercise_id, 0.0), e1rm)
-    return out
+        return {}
+    return _personal_records_from_analysis(rec.build_analysis(session, user_id), session_ids)
 
 
 def _build_session_type(session, workout_session: WorkoutSession) -> WorkoutSessionType:
@@ -1457,6 +1582,9 @@ def _build_session_type(session, workout_session: WorkoutSession) -> WorkoutSess
         .order_by(SessionExerciseEntry.id.asc())
     ).all()
     out_entries: list[SessionExerciseEntryType] = []
+    infos = rec.load_exercise_infos(
+        session, workout_session.user_id, {e.exercise_id for e in entries}
+    )
 
     for entry in entries:
         sets = session.scalars(
@@ -1478,7 +1606,7 @@ def _build_session_type(session, workout_session: WorkoutSession) -> WorkoutSess
             SessionExerciseEntryType(
                 id=entry.id,
                 plan_workout_exercise_id=entry.plan_workout_exercise_id,
-                equipment_type=_exercise_equipment(session, exercise),
+                equipment_type=_exercise_equipment(session, exercise, workout_session.user_id),
                 exercise_id=entry.exercise_id,
                 exercise_name=exercise.name if exercise else f"Exercise {entry.exercise_id}",
                 planned_sets=entry.planned_sets,
@@ -1487,6 +1615,9 @@ def _build_session_type(session, workout_session: WorkoutSession) -> WorkoutSess
                 progression_protocol=protocol,
                 tier=tier,
                 expected_rest_seconds=expected_rest,
+                weight_per_hand=bool(
+                    infos.get(entry.exercise_id) and infos[entry.exercise_id].weight_per_hand
+                ),
                 sets=[
                     _set_type(s)
                     for s in sets
@@ -1661,9 +1792,14 @@ def _estimated_1rm_from_sets(session_sets: list[SessionSet]) -> float | None:
     return round(max(estimates), 2)
 
 
-def _to_plan_exercise_type(session, row: PlanWorkoutExercise) -> PlanExerciseType:
+def _to_plan_exercise_type(
+    session,
+    row: PlanWorkoutExercise,
+    equipment: dict[int, rec.ExerciseInfo] | None = None,
+) -> PlanExerciseType:
     exercise = session.get(Exercise, row.exercise_id)
     tier = GQLExerciseTier(row.tier.value) if row.tier else None
+    info = (equipment or {}).get(row.exercise_id)
     return PlanExerciseType(
         id=row.id,
         exercise_id=row.exercise_id,
@@ -1677,6 +1813,14 @@ def _to_plan_exercise_type(session, row: PlanWorkoutExercise) -> PlanExerciseTyp
         progression_value=row.progression_value,
         training_max_ratio=row.training_max_ratio,
         amrap_last_set=row.amrap_last_set,
+        equipment=GQLEquipmentType(info.equipment if info else EquipmentType.OTHER.value),
+        equipment_auto=GQLEquipmentType(info.equipment_auto if info else EquipmentType.OTHER.value),
+        equipment_override=(
+            GQLEquipmentType(info.equipment_override) if info and info.equipment_override else None
+        ),
+        weight_per_hand=bool(info and info.weight_per_hand),
+        weight_per_hand_auto=bool(info and info.weight_per_hand_auto),
+        weight_per_hand_override=info.weight_per_hand_override if info else None,
     )
 
 
@@ -1686,15 +1830,21 @@ def _active_plan_type(session, user_id: int) -> ActivePlanType | None:
         return None
 
     workouts = _get_workouts_in_plan(session, ctx.plan.id)
+    rows_by_workout = {w.id: _get_plan_templates_for_workout(session, w.id) for w in workouts}
+    equipment = rec.load_exercise_infos(
+        session,
+        user_id,
+        {row.exercise_id for rows in rows_by_workout.values() for row in rows},
+    )
     out_workouts: list[PlanWorkoutType] = []
     for workout in workouts:
-        exercise_rows = _get_plan_templates_for_workout(session, workout.id)
+        exercise_rows = rows_by_workout[workout.id]
         out_workouts.append(
             PlanWorkoutType(
                 id=workout.id,
                 name=workout.name,
                 sequence_index=workout.sequence_index,
-                exercises=[_to_plan_exercise_type(session, row) for row in exercise_rows],
+                exercises=[_to_plan_exercise_type(session, row, equipment) for row in exercise_rows],
             )
         )
 
@@ -2123,6 +2273,107 @@ def _in_progress_set(session, user_id: int, session_set_id: int) -> SessionSet:
     if ws.status != WorkoutSessionStatus.IN_PROGRESS:
         raise ValueError("Sets can only be changed while the workout is in progress")
     return sset
+REP_MAX_TARGETS = (1, 3, 5, 8, 10)
+NEXT_GOAL_LIMIT = 5
+
+
+def _to_achievement_type(a: rec.Achievement) -> AchievementType:
+    return AchievementType(
+        key=a.key,
+        kind=a.kind,
+        session_id=a.session_id,
+        achieved_at=a.achieved_at,
+        title=a.title,
+        detail=a.detail,
+        exercise_id=a.exercise_id,
+        exercise_name=a.exercise_name,
+        value_kg=round(a.value_kg, 3) if a.value_kg is not None else None,
+        previous_value_kg=round(a.previous_value_kg, 3) if a.previous_value_kg is not None else None,
+        reps=a.reps,
+        goal_key=a.goal_key,
+    )
+
+
+def _to_goal_type(g: rec.GoalStatus) -> GoalType:
+    return GoalType(
+        key=g.key,
+        source=g.source,
+        kind=GQLGoalKind(g.kind),
+        category=g.category,
+        title=g.title,
+        unit=g.unit,
+        target_value=g.target_value,
+        target_kg=round(g.target_kg, 3),
+        target_reps=g.target_reps,
+        current_value=g.current_value,
+        progress=round(g.progress, 4),
+        achieved=g.achieved,
+        achieved_at=g.achieved_at,
+        achieved_session_id=g.achieved_session_id,
+        exercise_id=g.exercise_id,
+        exercise_name=g.exercise_name,
+        custom_goal_id=g.custom_goal_id,
+        note=g.note,
+        created_at=g.created_at,
+    )
+
+
+def _to_lift_record_type(r: rec.LiftRecord | None) -> LiftRecordType | None:
+    if r is None:
+        return None
+    return LiftRecordType(
+        value_kg=round(r.value_kg, 3),
+        weight_kg=round(r.weight_kg, 3),
+        reps=r.reps,
+        session_id=r.session_id,
+        achieved_at=r.achieved_at,
+    )
+
+
+def _to_exercise_record_type(st: rec.ExerciseStats) -> ExerciseRecordType:
+    rep_maxes: list[RepMaxType] = []
+    for reps in REP_MAX_TARGETS:
+        weight = st.best_weight_for_reps(reps)
+        if weight is not None:
+            rep_maxes.append(RepMaxType(reps=reps, weight_kg=round(weight, 3)))
+    return ExerciseRecordType(
+        exercise_id=st.info.exercise_id,
+        exercise_name=st.info.name,
+        equipment=GQLEquipmentType(st.info.equipment),
+        equipment_auto=GQLEquipmentType(st.info.equipment_auto),
+        equipment_override=(
+            GQLEquipmentType(st.info.equipment_override) if st.info.equipment_override else None
+        ),
+        is_barbell=st.info.is_barbell,
+        weight_per_hand=st.info.weight_per_hand,
+        weight_per_hand_auto=st.info.weight_per_hand_auto,
+        weight_per_hand_override=st.info.weight_per_hand_override,
+        heaviest=_to_lift_record_type(st.heaviest),
+        best_estimated_1rm=_to_lift_record_type(st.best_e1rm),
+        best_workout_volume=_to_lift_record_type(st.best_session_volume),
+        rep_maxes=rep_maxes,
+        total_sets=st.total_sets,
+        total_reps=st.total_reps,
+        total_volume_kg=round(st.total_volume_kg, 2),
+        workout_count=st.session_count,
+        first_at=st.first_at,
+        last_at=st.last_at,
+    )
+
+
+def _next_goals_for_exercises(
+    analysis: rec.Analysis,
+    exercise_ids: set[int],
+    limit: int = NEXT_GOAL_LIMIT,
+) -> list[GoalType]:
+    candidates = [
+        g
+        for g in analysis.goals
+        if not g.achieved and (g.exercise_id is None or g.exercise_id in exercise_ids)
+    ]
+    # Custom goals first (the user picked them), then whatever is closest to done.
+    candidates.sort(key=lambda g: (g.source != "CUSTOM", -g.progress, g.title))
+    return [_to_goal_type(g) for g in candidates[:limit]]
 
 
 @strawberry.type
@@ -2287,7 +2538,7 @@ class Query:
                         planned_weight_kg=weight,
                         progression_protocol=GQLProgressionProtocol(t.progression_protocol.value),
                         tier=GQLExerciseTier(t.tier.value) if t.tier else None,
-                        equipment_type=_exercise_equipment(session, exercise),
+                        equipment_type=_exercise_equipment(session, exercise, user.id),
                         expected_rest_seconds=_expected_rest_seconds(t.tier),
                         sets=[
                             PrescribedSetType(
@@ -2482,9 +2733,15 @@ class Query:
             ]
 
     @strawberry.field
-    def workout_history(self, limit: int = 20) -> list[WorkoutHistoryItemType]:
+    def workout_history(self, limit: int = 20, unit: str = "lb") -> list[WorkoutHistoryItemType]:
         with db_session() as session:
             user = _get_default_user(session)
+            analysis = rec.build_analysis(session, user.id, unit=rec.normalize_unit(unit))
+            achievements_by_session: dict[int, list[AchievementType]] = defaultdict(list)
+            for achievement in analysis.achievements:
+                achievements_by_session[achievement.session_id].append(
+                    _to_achievement_type(achievement)
+                )
             sessions = session.scalars(
                 select(WorkoutSession)
                 .where(
@@ -2497,8 +2754,8 @@ class Query:
                 .limit(limit)
             ).all()
 
-            records_by_session = _personal_records_for_sessions(
-                session, user.id, {s.id for s in sessions}
+            records_by_session = _personal_records_from_analysis(
+                analysis, {s.id for s in sessions}
             )
             out: list[WorkoutHistoryItemType] = []
             for s in sessions:
@@ -2512,7 +2769,8 @@ class Query:
                     .where(SessionExerciseEntry.session_id == s.id)
                 ).all()
                 completed_rows = [x for x in set_rows if x.completed]
-                total_volume_kg = sum((x.weight_kg or 0.0) * float(x.reps_completed or 0) for x in completed_rows)
+                # Same computation as records (per-hand dumbbell weights count twice).
+                total_volume_kg = analysis.session_volume_kg.get(s.id, 0.0)
                 total_set_duration_seconds = sum(int(x.duration_seconds or 0) for x in completed_rows)
                 total_duration_seconds = None
                 if s.finished_at is not None and s.started_at is not None:
@@ -2526,6 +2784,13 @@ class Query:
                     exercise = session.get(Exercise, entry.exercise_id)
                     total_reps = sum(int(row.reps_completed or 0) for row in entry_sets)
                     top_weight_kg = max((row.weight_kg or entry.planned_weight_kg) for row in entry_sets)
+                    ex_stats = analysis.exercises.get(entry.exercise_id)
+                    per_hand = bool(ex_stats and ex_stats.info.weight_per_hand)
+                    entry_volume_kg = sum(
+                        (row.weight_kg if row.weight_kg is not None else entry.planned_weight_kg)
+                        * float(row.reps_completed or 0)
+                        for row in entry_sets
+                    ) * (2 if per_hand else 1)
                     exercise_items.append(
                         WorkoutHistoryExerciseType(
                             exercise_id=entry.exercise_id,
@@ -2533,6 +2798,8 @@ class Query:
                             completed_sets=len(entry_sets),
                             total_reps=total_reps,
                             top_weight_kg=round(float(top_weight_kg), 2),
+                            weight_per_hand=per_hand,
+                            volume_kg=round(entry_volume_kg, 2),
                         )
                     )
 
@@ -2571,10 +2838,101 @@ class Query:
                         strava_activity_url=export_row.remote_activity_url if export_row else None,
                         exercises=exercise_items,
                         personal_records=records_by_session.get(s.id, []),
+                        achievements=achievements_by_session.get(s.id, []),
                     )
                 )
 
             return out
+
+    @strawberry.field
+    def progress_overview(self, unit: str = "lb", recent_limit: int = 40) -> ProgressOverviewType:
+        with db_session() as session:
+            user = _get_default_user(session)
+            analysis = rec.build_analysis(session, user.id, unit=rec.normalize_unit(unit))
+
+            exercise_records = [
+                _to_exercise_record_type(st)
+                for st in analysis.exercises.values()
+                if st.heaviest is not None
+            ]
+            exercise_records.sort(
+                key=lambda r: (-(r.workout_count), r.exercise_name.lower())
+            )
+
+            cutoff = _now_utc() - timedelta(days=30)
+            recent_count = sum(1 for a in analysis.achievements if a.achieved_at >= cutoff)
+            limit = max(1, min(recent_limit, 500))
+            recent = [_to_achievement_type(a) for a in reversed(analysis.achievements)][:limit]
+
+            best = analysis.best_workout
+            stats = ProgressStatsType(
+                total_workouts=analysis.total_sessions,
+                total_sets=analysis.total_sets,
+                total_reps=analysis.total_reps,
+                lifetime_volume_kg=round(analysis.lifetime_volume_kg, 2),
+                best_workout_volume_kg=round(best.volume_kg, 2) if best else None,
+                best_workout_session_id=best.session_id if best else None,
+                best_workout_at=best.achieved_at if best else None,
+                best_workout_name=best.name if best else None,
+                achievements_last_30_days=recent_count,
+            )
+
+            return ProgressOverviewType(
+                unit=analysis.unit,
+                stats=stats,
+                exercise_records=exercise_records,
+                goals=[_to_goal_type(g) for g in analysis.goals],
+                recent_achievements=recent,
+            )
+
+    @strawberry.field
+    def session_recap(self, session_id: int, unit: str = "lb") -> SessionRecapType | None:
+        """Achievements for one workout. Works mid-workout too (for live PR notifications)."""
+        with db_session() as session:
+            user = _get_default_user(session)
+            ws = session.get(WorkoutSession, session_id)
+            if not ws or ws.user_id != user.id:
+                return None
+
+            analysis = rec.build_analysis(
+                session,
+                user.id,
+                unit=rec.normalize_unit(unit),
+                include_session_id=ws.id if ws.status == WorkoutSessionStatus.IN_PROGRESS else None,
+            )
+
+            set_rows = session.execute(
+                select(SessionExerciseEntry.exercise_id, SessionSet.reps_completed)
+                .join(SessionExerciseEntry, SessionExerciseEntry.id == SessionSet.entry_id)
+                .where(
+                    and_(
+                        SessionExerciseEntry.session_id == ws.id,
+                        SessionSet.completed.is_(True),
+                    )
+                )
+            ).all()
+            exercise_ids = {
+                row[0]
+                for row in session.execute(
+                    select(SessionExerciseEntry.exercise_id).where(
+                        SessionExerciseEntry.session_id == ws.id
+                    )
+                ).all()
+            }
+
+            return SessionRecapType(
+                session_id=ws.id,
+                status=_map_status(ws.status),
+                finished_at=ws.finished_at,
+                workout_name=_session_display_name(session, ws),
+                total_volume_kg=round(analysis.session_volume_kg.get(ws.id, 0.0), 2),
+                completed_sets=len(set_rows),
+                total_reps=sum(int(r[1] or 0) for r in set_rows),
+                achievements=[
+                    _to_achievement_type(a) for a in analysis.achievements_for_session(ws.id)
+                ],
+                next_goals=_next_goals_for_exercises(analysis, exercise_ids),
+            )
 
     @strawberry.field
     def exercise_progress(self, exercise_id: int, limit: int = 50) -> list[ExerciseProgressPointType]:
@@ -3016,6 +3374,10 @@ class Mutation:
                             progression_meta={"weight_increment_kg": weight_increment_kg},
                         )
                     )
+                    if wex.equipment is not None:
+                        rec.set_exercise_equipment(
+                            session, user.id, ex_model.id, EquipmentType(wex.equipment.value)
+                        )
                     used_exercise_ids.add(ex_model.id)
 
             run = _start_plan_run(session, user.id, plan.id)
@@ -3158,6 +3520,10 @@ class Mutation:
                 return MutationResult(ok=False, message="weight_increment_kg must be > 0")
 
             exercise = _get_or_create_exercise_by_name(session, input.exercise_name)
+            if input.equipment is not None:
+                rec.set_exercise_equipment(
+                    session, user.id, exercise.id, EquipmentType(input.equipment.value)
+                )
 
             baseline = _get_baseline(session, user.id, exercise.id)
             if input.baseline_1rm_kg is not None:
@@ -4040,6 +4406,147 @@ class Mutation:
                 message="Progress reset to saved plan-start 1RM values",
                 updated_exercise_count=updates,
             )
+
+    @strawberry.mutation
+    def create_goal(self, input: CreateGoalInput) -> GoalMutationResult:
+        unit = rec.normalize_unit(input.unit)
+        kind = GoalKind(input.kind.value)
+        target_reps = input.target_reps if kind == GoalKind.LIFT_WEIGHT else 1
+        note = (input.note or "").strip()[:200] or None
+
+        if not (input.target_value > 0):
+            return GoalMutationResult(ok=False, message="Target must be greater than 0", goal=None)
+        if target_reps < 1 or target_reps > 100:
+            return GoalMutationResult(ok=False, message="Reps must be between 1 and 100", goal=None)
+        # Weight goals snap to 0.5 like everything else in the UI; volumes are whole numbers.
+        target_value = (
+            rec.snap_half(input.target_value)
+            if kind == GoalKind.LIFT_WEIGHT
+            else float(round(input.target_value))
+        )
+
+        with db_session() as session:
+            user = _get_default_user(session)
+            exercise_id: int | None = None
+            if kind == GoalKind.LIFT_WEIGHT:
+                if input.exercise_id is None:
+                    return GoalMutationResult(ok=False, message="Pick an exercise for a lift goal", goal=None)
+                exercise = session.get(Exercise, input.exercise_id)
+                if not exercise:
+                    return GoalMutationResult(ok=False, message="Exercise not found", goal=None)
+                exercise_id = exercise.id
+
+            # Reject goals that history already satisfies - they would be "complete" on creation.
+            candidate = rec.CustomGoal(
+                goal_id=-1,
+                kind=kind.value,
+                exercise_id=exercise_id,
+                target_value=target_value,
+                unit=unit,
+                target_reps=target_reps,
+                note=note,
+                created_at=_now_utc(),
+            )
+            sessions = rec.load_logged_sessions(session, user.id)
+            ids = {s.exercise_id for ws in sessions for s in ws.sets}
+            if exercise_id is not None:
+                ids.add(exercise_id)
+            check = rec.analyze(
+                sessions, rec.load_exercise_infos(session, user.id, ids), [candidate], unit=unit
+            )
+            status = next(g for g in check.goals if g.custom_goal_id == -1)
+            if status.achieved:
+                done_at = status.achieved_at
+                when = f"{done_at:%b} {done_at.day}, {done_at.year}" if done_at else "before"
+                return GoalMutationResult(
+                    ok=False,
+                    message=(
+                        f"You've already done that ({when}). Current best: "
+                        f"{rec.fmt_weight(status.current_value, unit)} — aim higher!"
+                    ),
+                    goal=None,
+                )
+
+            row = Goal(
+                user_id=user.id,
+                kind=kind,
+                exercise_id=exercise_id,
+                target_value=target_value,
+                unit=unit,
+                target_reps=target_reps,
+                note=note,
+            )
+            session.add(row)
+            session.commit()
+
+            status.key = f"custom:{row.id}"
+            status.custom_goal_id = row.id
+            status.created_at = row.created_at
+            return GoalMutationResult(ok=True, message=f"Goal set: {status.title}", goal=_to_goal_type(status))
+
+    @strawberry.mutation
+    def delete_goal(self, goal_id: int) -> MutationResult:
+        with db_session() as session:
+            user = _get_default_user(session)
+            row = session.get(Goal, goal_id)
+            if not row or row.user_id != user.id:
+                return MutationResult(ok=False, message="Goal not found")
+            session.delete(row)
+            session.commit()
+            return MutationResult(ok=True, message="Goal removed")
+
+    @strawberry.mutation
+    def set_exercise_equipment(
+        self,
+        exercise_id: int,
+        equipment: GQLEquipmentType | None = None,
+    ) -> MutationResult:
+        """Barbell / dumbbell / machine etc. Barbell lifts get plate milestones. Null = auto-detect."""
+        with db_session() as session:
+            user = _get_default_user(session)
+            exercise = session.get(Exercise, exercise_id)
+            if not exercise:
+                return MutationResult(ok=False, message="Exercise not found")
+
+            value = EquipmentType(equipment.value) if equipment is not None else None
+            rec.set_exercise_equipment(session, user.id, exercise_id, value)
+            session.commit()
+
+            if value is None:
+                info = rec.load_exercise_infos(session, user.id, [exercise_id]).get(exercise_id)
+                detected = _equipment_label(info.equipment_auto) if info else "Other"
+                return MutationResult(
+                    ok=True, message=f"{exercise.name}: auto-detect ({detected})"
+                )
+            return MutationResult(
+                ok=True, message=f"{exercise.name}: {_equipment_label(value.value)}"
+            )
+
+    @strawberry.mutation
+    def set_exercise_weight_per_hand(
+        self,
+        exercise_id: int,
+        per_hand: bool | None = None,
+    ) -> MutationResult:
+        """Dumbbell/kettlebell weight logged per hand (volume x2) or as total. Null = default."""
+        with db_session() as session:
+            user = _get_default_user(session)
+            exercise = session.get(Exercise, exercise_id)
+            if not exercise:
+                return MutationResult(ok=False, message="Exercise not found")
+
+            rec.set_exercise_weight_per_hand(session, user.id, exercise_id, per_hand)
+            session.commit()
+
+            info = rec.load_exercise_infos(session, user.id, [exercise_id]).get(exercise_id)
+            effective = bool(info and info.weight_per_hand)
+            mode = "weight per hand (volume counts both)" if effective else "total weight"
+            prefix = "default: " if per_hand is None else ""
+            return MutationResult(ok=True, message=f"{exercise.name}: {prefix}{mode}")
+
+
+def _equipment_label(value: str) -> str:
+    return value.replace("_", " ").title()
 
 
 PUBLIC_ROOT_FIELDS = {"login", "logout", "authStatus", "__typename", "__schema", "__type"}

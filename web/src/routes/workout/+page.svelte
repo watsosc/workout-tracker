@@ -9,6 +9,8 @@
 		fetchActiveSession,
 		fetchDashboard,
 		fetchExerciseNames,
+		fetchProgressOverview,
+		fetchSessionRecap,
 		finishWorkout,
 		skipExercise,
 		startEmptyWorkout,
@@ -17,9 +19,20 @@
 		uncompleteSet,
 		unskipExercise
 	} from '$lib/workout-api';
-	import type { ActivePlan, Dashboard, PersonalRecord, WorkoutSession } from '$lib/types';
+	import type {
+		Achievement,
+		ActivePlan,
+		Dashboard,
+		Goal,
+		ProgressOverview,
+		SessionRecap,
+		WorkoutSession
+	} from '$lib/types';
 	import { pushToast } from '$lib/toast';
 	import { formatPlates, usesBarbell, warmupSets, type WarmupSet } from '$lib/barbell';
+	import AchievementList from '$lib/components/achievement-list.svelte';
+	import GoalProgress from '$lib/components/goal-progress.svelte';
+	import { achievementIcon, isLiveCelebration, sortAchievements } from '$lib/progress';
 	import {
 		entryStatus,
 		lastCompletedSet,
@@ -28,10 +41,12 @@
 		type PendingSet
 	} from '$lib/workout-logic';
 	import {
+		convertKgToUnit,
 		convertUnitToKg,
 		displayWeightFromKg,
 		getPreferredWeightUnit,
 		onWeightUnitChange,
+		snapWeightToHalfStep,
 		type WeightUnit,
 		weightUnitLabel
 	} from '$lib/ui';
@@ -42,6 +57,7 @@
 		reps: number;
 		weightKg: number;
 		tier?: string | null;
+		perHand?: boolean;
 	};
 
 	type PromptRequest = {
@@ -76,6 +92,110 @@
 	let addSets = $state('3');
 	let addReps = $state('10');
 	let addWeight = $state('0');
+
+	// ------------------------------------------------------------ records & goals
+	let overview = $state<ProgressOverview | null>(null);
+	let recap = $state<SessionRecap | null>(null);
+	let liveAchievements = $state<Achievement[]>([]);
+	// Achievement keys already celebrated for the current session (avoids repeat toasts).
+	let seenAchievementKeys = new Set<string>();
+	let seenForSessionId: number | null = null;
+
+	async function loadOverview() {
+		try {
+			overview = await fetchProgressOverview(weightUnit);
+		} catch {
+			// Goals are a bonus on this page; never block the workout on them.
+			overview = null;
+		}
+	}
+
+	/**
+	 * Fetch this session's achievements so far. With `announce`, toast the new ones; without it,
+	 * just re-sync (e.g. after undo, so a PR set that is undone and redone celebrates again).
+	 */
+	async function refreshLiveAchievements(sessionId: number, announce: boolean) {
+		if (seenForSessionId !== sessionId) {
+			seenForSessionId = sessionId;
+			seenAchievementKeys = new Set();
+		}
+		try {
+			const live = await fetchSessionRecap(sessionId, weightUnit);
+			if (!live) return;
+			liveAchievements = live.achievements;
+			if (!announce) {
+				seenAchievementKeys = new Set(live.achievements.map((a) => a.key));
+				return;
+			}
+			for (const item of sortAchievements(live.achievements)) {
+				if (seenAchievementKeys.has(item.key)) continue;
+				seenAchievementKeys.add(item.key);
+				if (isLiveCelebration(item)) {
+					pushToast(`${achievementIcon(item.kind)} ${item.title} — ${item.detail}`, 'success', 7000);
+				}
+			}
+		} catch {
+			// Celebrations are best-effort.
+		}
+	}
+
+	async function showRecap(sessionId: number) {
+		try {
+			recap = await fetchSessionRecap(sessionId, weightUnit);
+		} catch {
+			recap = null;
+		}
+		liveAchievements = [];
+		await loadOverview();
+	}
+
+	/** Heaviest weight for an exercise including sets already done in this session. */
+	function liveHeaviestKg(exerciseId: number): number {
+		const record = overview?.exerciseRecords.find((r) => r.exerciseId === exerciseId);
+		let best = record?.heaviest?.weightKg ?? 0;
+		for (const entry of activeSession?.entries ?? []) {
+			if (entry.exerciseId !== exerciseId) continue;
+			for (const s of entry.sets) {
+				if (s.completed && (s.repsCompleted ?? 0) > 0) best = Math.max(best, s.weightKg ?? 0);
+			}
+		}
+		return best;
+	}
+
+	/** What the pending set would earn: a new heaviest lift and/or goals it completes. */
+	function onTheLine(): string[] {
+		const c = current();
+		if (!c || !overview) return [];
+		const out: string[] = [];
+		const exerciseId = c.entry.exerciseId;
+		const hasHistory = overview.exerciseRecords.some((r) => r.exerciseId === exerciseId);
+		const inUnit = (kg: number, unit: WeightUnit) => snapWeightToHalfStep(convertKgToUnit(kg, unit));
+		if (hasHistory && inUnit(c.weightKg, weightUnit) > inUnit(liveHeaviestKg(exerciseId), weightUnit)) {
+			out.push(`🏋️ Heaviest ${c.entry.exerciseName} ever`);
+		}
+		const done = new Set(liveAchievements.map((a) => a.goalKey).filter(Boolean));
+		for (const goal of overview.goals) {
+			if (goal.achieved || goal.kind !== 'LIFT_WEIGHT' || goal.exerciseId !== exerciseId) continue;
+			if (done.has(goal.key)) continue;
+			if (c.targetReps < goal.targetReps) continue;
+			if (inUnit(c.weightKg, goal.unit) + 1e-6 < goal.targetValue) continue;
+			out.push(`🎯 ${goal.title}`);
+		}
+		return out;
+	}
+
+	function upcomingGoals(): Goal[] {
+		if (!overview || !activePlan || activePlan.workouts.length === 0) return [];
+		const index = Math.min(Math.max(activePlan.currentWorkoutIndex, 0), activePlan.workouts.length - 1);
+		const ids = new Set(activePlan.workouts[index].exercises.map((e) => e.exerciseId));
+		return overview.goals
+			.filter((g) => !g.achieved && (g.exerciseId === null ? g.category === 'WORKOUT_VOLUME' : ids.has(g.exerciseId)))
+			.sort((a, b) => {
+				if (a.source !== b.source) return a.source === 'CUSTOM' ? -1 : 1;
+				return b.progress - a.progress;
+			})
+			.slice(0, 4);
+	}
 
 	function stopSetTimer() {
 		if (timerHandle) {
@@ -140,13 +260,6 @@
 		return warmupSets(displayWeight(c.weightKg), weightUnit);
 	}
 
-	function describeRecord(pr: PersonalRecord): string {
-		const value = `${displayWeightFromKg(pr.valueKg, weightUnit)} ${unitLabel()}`;
-		return pr.kind === 'WEIGHT'
-			? `${pr.exerciseName} heaviest: ${value} × ${pr.reps}`
-			: `${pr.exerciseName} est. 1RM: ${value}`;
-	}
-
 	function workoutPreviewRows(): WorkoutPreviewRow[] {
 		if (!activePlan || activePlan.workouts.length === 0) return [];
 		const index = Math.min(Math.max(activePlan.currentWorkoutIndex, 0), activePlan.workouts.length - 1);
@@ -155,7 +268,8 @@
 			sets: exercise.sets,
 			reps: exercise.reps,
 			weightKg: exercise.targetWeightKg,
-			tier: exercise.tier
+			tier: exercise.tier,
+			perHand: exercise.weightPerHand
 		}));
 	}
 
@@ -220,12 +334,6 @@
 		pushToast(baseMessage, 'success');
 	}
 
-	function showPersonalRecordToasts(result: WorkoutSession | undefined) {
-		for (const pr of result?.personalRecords ?? []) {
-			pushToast(`🏆 New PR · ${describeRecord(pr)}`, 'success');
-		}
-	}
-
 	// ------------------------------------------------------------ generic prompt dialog
 
 	function openPrompt(request: PromptRequest): Promise<string | null> {
@@ -279,9 +387,10 @@
 		}
 
 		const durationSeconds = Math.max(0, timerSeconds);
-		await runAction(() =>
+		const done = await runAction(() =>
 			completeSet({ sessionSetId: c.setItem.id, repsCompleted: reps, weightKg: c.weightKg, durationSeconds })
 		);
+		if (done !== undefined && activeSession) await refreshLiveAchievements(activeSession.id, true);
 
 		// After the last set we stop here (no auto-finish) so a mistaken set can still be undone.
 		if (activeSession && !current()) {
@@ -309,6 +418,7 @@
 		const last = lastCompletedSet(activeSession);
 		if (!last) return;
 		await runAction(() => uncompleteSet(last.id), 'Set undone');
+		if (activeSession) await refreshLiveAchievements(activeSession.id, false);
 		if (activeSession && !timerHandle) restartSetTimer();
 	}
 
@@ -381,6 +491,8 @@
 
 	async function onStartWorkout() {
 		weightOverrides = {};
+		recap = null;
+		liveAchievements = [];
 		await runAction(() => startWorkout(), 'Workout started');
 		if (activeSession) restartSetTimer();
 	}
@@ -395,6 +507,8 @@
 		});
 		if (name === null) return;
 		weightOverrides = {};
+		recap = null;
+		liveAchievements = [];
 		await runAction(() => startEmptyWorkout(name), 'Workout started');
 		if (activeSession) {
 			restartSetTimer();
@@ -408,8 +522,8 @@
 		exitMenuOpen = false;
 		const finishResult = await runAction(() => finishWorkout(session.id));
 		showFinishAndStravaToast(finishResult, message);
-		showPersonalRecordToasts(finishResult);
 		stopSetTimer();
+		if (finishResult) await showRecap(session.id);
 	}
 
 	async function onDiscardWorkout() {
@@ -421,6 +535,7 @@
 		exitMenuOpen = false;
 		await runAction(() => cancelWorkout(session.id), 'Workout discarded');
 		stopSetTimer();
+		liveAchievements = [];
 	}
 
 	// ------------------------------------------------------------ display helpers
@@ -435,7 +550,8 @@
 		const c = current();
 		if (!c) return '';
 		const repTarget = `${c.targetReps}${c.setItem.isAmrap ? '+' : ''}`;
-		return `Set ${c.setItem.setIndex}/${c.entry.sets.length} · ${repTarget} reps @ ${displayWeightFromKg(c.weightKg, weightUnit)} ${unitLabel()}`;
+		const perHand = c.entry.weightPerHand ? ' per hand' : '';
+		return `Set ${c.setItem.setIndex}/${c.entry.sets.length} · ${repTarget} reps @ ${displayWeightFromKg(c.weightKg, weightUnit)} ${unitLabel()}${perHand}`;
 	}
 
 	function currentExpectedRestSeconds(): number {
@@ -457,13 +573,19 @@
 		weightUnit = getPreferredWeightUnit();
 		const offWeightUnit = onWeightUnitChange((unit) => {
 			weightUnit = unit;
+			void loadOverview();
+			if (recap) void fetchSessionRecap(recap.sessionId, unit).then((r) => (recap = r)).catch(() => {});
 		});
 
 		(async () => {
 			loading = true;
 			try {
-				await loadWorkoutPage();
-				if (activeSession) restartSetTimer();
+				await Promise.all([loadWorkoutPage(), loadOverview()]);
+				if (activeSession) {
+					restartSetTimer();
+					// Prime with achievements earned before a reload so they aren't re-announced.
+					await refreshLiveAchievements(activeSession.id, false);
+				}
 			} catch (error) {
 				errorMessage = error instanceof Error ? error.message : String(error);
 				pushToast(errorMessage, 'error');
@@ -540,6 +662,14 @@
 				</span>
 			{/if}
 		</p>
+		{#if onTheLine().length > 0}
+			<div class="on-the-line" aria-live="polite">
+				<span class="on-the-line-label">On the line</span>
+				{#each onTheLine() as line}
+					<span>{line}</span>
+				{/each}
+			</div>
+		{/if}
 		{#if currentWarmups().length > 0}
 			<div class="warmups">
 				<span class="warmups-title">Warm-up</span>
@@ -686,6 +816,44 @@
 		{/if}
 	</section>
 {:else}
+	{#if recap}
+		{@const wins = sortAchievements(recap.achievements)}
+		<section class="card recap" class:has-wins={wins.length > 0}>
+			<header class="recap-head">
+				<div>
+					<h2>{wins.length > 0 ? '🎉 New records!' : 'Workout complete'}</h2>
+					<p class="subtle">{recap.workoutName}</p>
+				</div>
+				<button type="button" class="dismiss" onclick={() => (recap = null)} aria-label="Dismiss recap">×</button>
+			</header>
+			<div class="recap-stats">
+				<div>
+					<span class="subtle">Lifted</span>
+					<strong>
+						{Math.round(convertKgToUnit(recap.totalVolumeKg, weightUnit)).toLocaleString()}
+						{unitLabel()}
+					</strong>
+				</div>
+				<div><span class="subtle">Sets</span><strong>{recap.completedSets}</strong></div>
+				<div><span class="subtle">Reps</span><strong>{recap.totalReps}</strong></div>
+			</div>
+			{#if wins.length > 0}
+				<AchievementList items={wins} />
+			{:else}
+				<p class="subtle">No new records this time — every session banks volume toward the next one.</p>
+			{/if}
+			{#if recap.nextGoals.length > 0}
+				<h3>Next up</h3>
+				<div class="goal-stack">
+					{#each recap.nextGoals as goal (goal.key)}
+						<GoalProgress {goal} compact />
+					{/each}
+				</div>
+			{/if}
+			<a class="progress-link" href="/progress">All records & goals →</a>
+		</section>
+	{/if}
+
 	<section class="card hero">
 		{#if activePlan}
 			<div class="hero-head">
@@ -707,7 +875,7 @@
 									<strong>{row.name}</strong>
 									<span class="subtle">
 										{row.sets}×{row.reps} @ {displayWeightFromKg(row.weightKg, weightUnit)}
-										{unitLabel()}
+										{unitLabel()}{#if row.perHand}&nbsp;per hand{/if}
 										{#if row.tier} · {row.tier}{/if}
 									</span>
 								</li>
@@ -741,6 +909,20 @@
 			Start empty workout
 		</button>
 	</section>
+
+	{#if !recap && upcomingGoals().length > 0}
+		<section class="card upcoming">
+			<header class="recap-head">
+				<h2>Goals in play today</h2>
+				<a class="progress-link" href="/progress">All goals →</a>
+			</header>
+			<div class="goal-stack">
+				{#each upcomingGoals() as goal (goal.key)}
+					<GoalProgress {goal} compact />
+				{/each}
+			</div>
+		</section>
+	{/if}
 
 	{#if dashboard?.status && dashboard.status.needsNew1rmExercises.length > 0}
 		<section class="card">
@@ -1359,5 +1541,101 @@
 			width: 100%;
 			justify-content: space-around;
 		}
+	}
+
+	.on-the-line {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.4rem;
+		max-width: 520px;
+	}
+
+	.on-the-line span {
+		padding: 0.25rem 0.6rem;
+		border-radius: 999px;
+		border: 1px solid #a16207;
+		background: rgba(161, 98, 7, 0.22);
+		color: #fde68a;
+		font-size: 0.92rem;
+		font-weight: 600;
+	}
+
+	.on-the-line .on-the-line-label {
+		border: none;
+		background: none;
+		color: #94a3b8;
+		font-weight: 400;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		font-size: 0.75rem;
+		align-self: center;
+	}
+
+	.recap,
+	.upcoming {
+		display: grid;
+		gap: 0.7rem;
+		width: 100%;
+		max-width: 820px;
+		margin: 0 auto;
+		box-sizing: border-box;
+	}
+
+	.recap.has-wins {
+		border-color: #a16207;
+		background: linear-gradient(160deg, rgba(161, 98, 7, 0.18), #111827 55%);
+	}
+
+	.recap-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: flex-start;
+		gap: 0.75rem;
+	}
+
+	.recap-head h2,
+	.recap-head p,
+	.recap h3 {
+		margin: 0;
+	}
+
+	.recap h3 {
+		font-size: 0.95rem;
+	}
+
+	.dismiss {
+		padding: 0.1rem 0.5rem;
+		background: transparent;
+		border-color: transparent;
+		font-size: 1.2rem;
+		line-height: 1;
+	}
+
+	.recap-stats {
+		display: flex;
+		gap: 1.25rem;
+		flex-wrap: wrap;
+	}
+
+	.recap-stats div {
+		display: grid;
+		gap: 0.1rem;
+	}
+
+	.recap-stats strong {
+		font-size: 1.25rem;
+	}
+
+	.goal-stack {
+		display: grid;
+		gap: 0.45rem;
+	}
+
+	.progress-link {
+		color: #93c5fd;
+		text-decoration: none;
+		font-size: 0.9rem;
+		justify-self: start;
 	}
 </style>
