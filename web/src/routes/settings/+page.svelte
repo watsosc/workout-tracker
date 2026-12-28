@@ -364,7 +364,7 @@
 			{/each}
 		</div>
 	{/if}
-	<div class="actions">
+	<div class="actions training-actions">
 		<button onclick={onResetProgress} disabled={loading || !activePlan || resetBaselines.length === 0}>
 			Reset progression to saved 1RM values
 		</button>
@@ -433,6 +433,13 @@
 		display: flex;
 		gap: 0.6rem;
 		flex-wrap: wrap;
+	}
+
+	/* Separate the plan-wide reset/delete from the per-exercise 1RM cards above. */
+	.training-actions {
+		margin-top: 1.25rem;
+		padding-top: 1rem;
+		border-top: 1px solid var(--line);
 	}
 
 	.strava-status-row {
