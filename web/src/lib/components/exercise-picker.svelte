@@ -20,6 +20,7 @@
 		disabled = false,
 		autofocus = false,
 		inline = false,
+		showHint = false,
 		id = undefined,
 		onchange = undefined,
 		onenter = undefined,
@@ -31,6 +32,9 @@
 		autofocus?: boolean;
 		/** Show suggestions in the page flow instead of floating (for scrolling modals). */
 		inline?: boolean;
+		/** Line under the input saying how the name appears on Strava. Off by default so the
+		 * field lines up with its neighbours in form grids; it's always the input's tooltip. */
+		showHint?: boolean;
 		id?: string;
 		/** Called whenever the name changes (typed or picked). */
 		onchange?: (value: string) => void;
@@ -136,6 +140,7 @@
 			aria-autocomplete="list"
 			aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
 			autocomplete="off"
+			title={hint ?? undefined}
 			{placeholder}
 			{disabled}
 			{autofocus}
@@ -189,7 +194,7 @@
 							{:else}
 								<span class="name">{choice.name}</span>
 								{#if choice.kind === 'known' && choice.label}
-									<span class="meta label">{choice.label}</span>
+									<span class="meta">Strava: {choice.label}</span>
 								{:else if choice.category}
 									<span class="meta">{choice.category}</span>
 								{/if}
@@ -200,7 +205,7 @@
 			</ul>
 		{/if}
 	</div>
-	{#if hint}
+	{#if showHint && hint}
 		<span class="hint">{hint}</span>
 	{/if}
 </div>
@@ -224,7 +229,8 @@
 		position: absolute;
 		top: calc(100% + 2px);
 		left: 0;
-		right: 0;
+		/* Wider than a narrow grid column (overlapping its neighbours) so names fit. */
+		width: max(100%, min(22rem, calc(100vw - 2rem)));
 		z-index: 60;
 		max-height: 320px;
 		overflow-y: auto;
@@ -244,6 +250,7 @@
 
 	.options.inline {
 		position: static;
+		width: auto;
 		margin-top: 0.25rem;
 		max-height: 240px;
 		box-shadow: none;
@@ -262,11 +269,10 @@
 		content: '// ';
 	}
 
+	/* Two lines: the full name, then its Strava category/name smaller and muted. */
 	li[role='option'] {
-		display: flex;
-		justify-content: space-between;
-		align-items: baseline;
-		gap: 0.75rem;
+		display: grid;
+		gap: 0.1rem;
 		padding: 0.4rem 0.6rem;
 		border-left: 2px solid transparent;
 		cursor: pointer;
@@ -283,22 +289,19 @@
 
 	.name {
 		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
+		line-height: 1.25;
 	}
 
 	.meta {
-		flex-shrink: 0;
+		min-width: 0;
+		overflow-wrap: anywhere;
 		font-family: var(--mono);
-		font-size: 0.74rem;
+		font-size: 0.72rem;
 		letter-spacing: 0.08em;
 		text-transform: uppercase;
 		color: var(--muted);
-	}
-
-	.meta.label {
-		color: var(--yellow);
+		line-height: 1.2;
 	}
 
 	.hint {

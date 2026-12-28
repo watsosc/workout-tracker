@@ -748,7 +748,13 @@
 					</ul>
 					<form class="add-exercise" onsubmit={onAddExercise}>
 						<span class="modal-subtitle">Add exercise</span>
-						<ExercisePicker bind:value={addName} placeholder="Search or name an exercise" inline disabled={loading} />
+						<ExercisePicker
+							bind:value={addName}
+							placeholder="Search or name an exercise"
+							inline
+							showHint
+							disabled={loading}
+						/>
 						<div class="add-grid">
 							<label>Sets <input type="number" min="1" step="1" bind:value={addSets} /></label>
 							<label>Reps <input type="number" min="1" step="1" bind:value={addReps} /></label>
@@ -784,6 +790,7 @@
 								bind:value={promptValue}
 								placeholder="Search or name an exercise"
 								inline
+								showHint
 								autofocus
 								disabled={loading}
 								onenter={() => submitPrompt()}

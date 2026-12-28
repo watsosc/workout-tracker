@@ -1288,41 +1288,35 @@ private struct ExerciseNameSection: View {
     }
 }
 
+/// Two lines: the full name, then its Strava category / name smaller and muted.
 private struct ExerciseChoiceRow: View {
     let choice: ExerciseChoice
     var showCategory = true
 
+    private var detail: String? {
+        switch choice.kind {
+        case .custom: return "Strava: \(ExerciseSearch.customStravaName)"
+        case .known, .catalog:
+            if let label = choice.label { return "Strava: \(label)" }
+            return showCategory ? choice.category : nil
+        }
+    }
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            if choice.kind == .custom {
-                Text("ADD CUSTOM “\(choice.name.uppercased())”")
-                    .font(Neon.mono(14))
-                    .foregroundStyle(Neon.cyan)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text(ExerciseSearch.customStravaName.uppercased())
+        VStack(alignment: .leading, spacing: 3) {
+            Text(choice.kind == .custom ? "ADD CUSTOM “\(choice.name.uppercased())”" : choice.name.uppercased())
+                .font(Neon.mono(15))
+                .foregroundStyle(choice.kind == .custom ? Neon.cyan : Neon.white)
+                .fixedSize(horizontal: false, vertical: true)
+            if let detail {
+                Text(detail.uppercased())
                     .font(Neon.mono(11))
+                    .tracking(1)
                     .foregroundStyle(Neon.muted)
-                    .lineLimit(1)
-            } else {
-                Text(choice.name.uppercased())
-                    .font(Neon.mono(14))
-                    .foregroundStyle(Neon.white)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if let label = choice.label {
-                    Text(label.uppercased())
-                        .font(Neon.mono(11))
-                        .foregroundStyle(Neon.yellow)
-                        .lineLimit(1)
-                } else if showCategory, let category = choice.category {
-                    Text(category.uppercased())
-                        .font(Neon.mono(11))
-                        .foregroundStyle(Neon.muted)
-                        .lineLimit(1)
-                }
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
