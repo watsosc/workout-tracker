@@ -133,6 +133,10 @@ struct LocalWorkout: Codable, Identifiable, Hashable {
     var entries: [LocalEntry]
     var heartRateSamples: [LocalHeartRateSample] = []
     var lastSetCompletedAt: Date?
+    /// Where the phone was when the workout was finished (IANA identifier and UTC offset), so
+    /// the server can show local times (e.g. on Strava) even if the upload happens later.
+    var timeZone: String?
+    var utcOffsetSeconds: Int?
 
     var id: String { clientId }
 
@@ -238,6 +242,11 @@ extension LocalWorkout {
         )
     }
 
+    mutating func recordTimeZone(_ zone: TimeZone, at date: Date) {
+        timeZone = zone.identifier
+        utcOffsetSeconds = zone.secondsFromGMT(for: date)
+    }
+
     /// GraphQL `LogWorkoutInput` variables.
     func logWorkoutInput() -> [String: Any] {
         var input: [String: Any] = [
@@ -275,6 +284,8 @@ extension LocalWorkout {
         ]
         if let serverSessionId { input["sessionId"] = serverSessionId }
         if let planWorkoutId { input["planWorkoutId"] = planWorkoutId }
+        if let timeZone { input["timeZone"] = timeZone }
+        if let utcOffsetSeconds { input["utcOffsetSeconds"] = utcOffsetSeconds }
         return input
     }
 }
@@ -336,8 +347,11 @@ private struct PersistedState: Codable {
     var prescriptionFetchedAt: Date?
     /// True when the server said there is no active plan (as opposed to "never fetched").
     var noActivePlan = false
-    /// Known exercise names, for suggestions when adding/swapping offline. Optional for old files.
+    /// Known exercise names, as saved by older app versions (superseded by `knownExercises`).
     var exerciseNames: [String]?
+    /// Existing exercises and Strava's exercise list, for picking exercises offline.
+    var knownExercises: [KnownExercise]?
+    var exerciseCatalog: [CatalogExercise]?
 }
 
 // MARK: - Store
@@ -352,7 +366,8 @@ final class OfflineWorkoutStore: ObservableObject {
     @Published private(set) var cachedPrescription: WorkoutPrescription?
     @Published private(set) var prescriptionFetchedAt: Date?
     @Published private(set) var noActivePlan = false
-    @Published private(set) var exerciseNames: [String] = []
+    @Published private(set) var knownExercises: [KnownExercise] = []
+    @Published private(set) var exerciseCatalog: [CatalogExercise] = []
     @Published private(set) var isOnline = true
     @Published private(set) var isSyncing = false
     @Published var lastUpload: UploadSummary?
@@ -437,8 +452,12 @@ final class OfflineWorkoutStore: ObservableObject {
         save()
     }
 
-    func cacheExerciseNames(_ names: [String]) {
-        exerciseNames = names
+    var exerciseNames: [String] { knownExercises.map(\.name) }
+
+    /// Cache what the exercise picker searches; nil leaves that list as it was.
+    func cacheExerciseOptions(known: [KnownExercise]?, catalog: [CatalogExercise]?) {
+        if let known { knownExercises = known }
+        if let catalog, !catalog.isEmpty { exerciseCatalog = catalog }
         save()
     }
 
@@ -543,9 +562,10 @@ final class OfflineWorkoutStore: ObservableObject {
 
     /// Finish locally and queue the upload. The next workout's prescription is unknown until the
     /// server has processed this one, so the cached prescription is dropped.
-    func finishActiveWorkout() {
+    func finishActiveWorkout(now: Date = Date(), timeZone: TimeZone = .current) {
         guard var workout = activeWorkout else { return }
-        workout.finishedAt = Date()
+        workout.finishedAt = now
+        workout.recordTimeZone(timeZone, at: now)
         outbox.append(OutboxItem(kind: .logWorkout(workout)))
         activeWorkout = nil
         cachedPrescription = nil
@@ -655,7 +675,11 @@ final class OfflineWorkoutStore: ObservableObject {
         cachedPrescription = state.cachedPrescription
         prescriptionFetchedAt = state.prescriptionFetchedAt
         noActivePlan = state.noActivePlan
-        exerciseNames = state.exerciseNames ?? []
+        knownExercises = state.knownExercises
+            ?? (state.exerciseNames ?? []).map {
+                KnownExercise(id: 0, name: $0, stravaExerciseType: nil, stravaName: nil, stravaLabel: nil)
+            }
+        exerciseCatalog = state.exerciseCatalog ?? []
     }
 
     func save() {
@@ -666,7 +690,9 @@ final class OfflineWorkoutStore: ObservableObject {
             cachedPrescription: cachedPrescription,
             prescriptionFetchedAt: prescriptionFetchedAt,
             noActivePlan: noActivePlan,
-            exerciseNames: exerciseNames
+            exerciseNames: nil,
+            knownExercises: knownExercises,
+            exerciseCatalog: exerciseCatalog
         )
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

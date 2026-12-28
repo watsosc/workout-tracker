@@ -389,9 +389,9 @@
 		align-items: center;
 		width: 6.5rem;
 		padding: 0.28rem;
-		border-radius: 999px;
-		background: #0b1220;
-		border: 1px solid #334155;
+		border-radius: 0;
+		background: var(--ink-2);
+		border: 1px solid var(--line-2);
 		overflow: hidden;
 	}
 
@@ -400,13 +400,13 @@
 		text-align: center;
 		font-size: 0.82rem;
 		line-height: 1.35;
-		color: #94a3b8;
+		color: var(--muted);
 		user-select: none;
 	}
 
 	.unit-option.active {
-		color: #fff;
-		font-weight: 600;
+		color: #000;
+		font-weight: 700;
 	}
 
 	.unit-knob {
@@ -415,8 +415,8 @@
 		left: 0.28rem;
 		width: calc(50% - 0.28rem);
 		height: calc(100% - 0.56rem);
-		background: #2563eb;
-		border-radius: 999px;
+		background: var(--yellow);
+		border-radius: 0;
 		transition: transform 140ms ease;
 	}
 
@@ -463,13 +463,13 @@
 		width: 3.35rem;
 		height: 1.9rem;
 		padding: 0;
-		border-radius: 999px;
-		background: #334155;
-		border: 1px solid #475569;
+		border-radius: 0;
+		background: var(--line-2);
+		border: 1px solid var(--line-2);
 	}
 
 	.strava-toggle.on {
-		border-color: #1d4ed8;
+		border-color: var(--cyan);
 	}
 
 	.strava-toggle-knob {
@@ -478,8 +478,8 @@
 		left: 0.22rem;
 		width: 1.35rem;
 		height: 1.35rem;
-		border-radius: 999px;
-		background: #94a3b8;
+		border-radius: 0;
+		background: var(--muted);
 		transition:
 			transform 140ms ease,
 			background-color 140ms ease;
@@ -487,7 +487,7 @@
 
 	.strava-toggle-knob.on {
 		transform: translateX(1.45rem);
-		background: #2563eb;
+		background: var(--yellow);
 	}
 
 	.baseline-grid {
@@ -500,8 +500,8 @@
 	.baseline-item {
 		display: grid;
 		gap: 0.7rem;
-		border: 1px solid #1f2937;
-		border-radius: 10px;
+		border: 1px solid var(--line);
+		border-radius: 0;
 		padding: 0.7rem;
 	}
 

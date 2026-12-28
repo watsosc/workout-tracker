@@ -457,10 +457,10 @@
 
 	.trophy-pill {
 		padding: 0.35rem 0.7rem;
-		border-radius: 999px;
-		border: 1px solid #a16207;
-		background: rgba(161, 98, 7, 0.2);
-		color: #fde68a;
+		border-radius: 0;
+		border: 1px solid rgba(252, 238, 10, 0.55);
+		background: rgba(252, 238, 10, 0.1);
+		color: var(--yellow);
 		font-weight: 700;
 		white-space: nowrap;
 	}
@@ -486,14 +486,14 @@
 		gap: 0.2rem;
 		align-content: start;
 		padding: 0.7rem 0.8rem;
-		border-radius: 12px;
-		border: 1px solid #1f2937;
-		background: #0b1220;
+		border-radius: 0;
+		border: 1px solid var(--line);
+		background: var(--ink-2);
 	}
 
 	.tile.highlight {
-		border-color: #1d4ed8;
-		background: linear-gradient(135deg, rgba(37, 99, 235, 0.2), #0b1220 70%);
+		border-color: var(--cyan);
+		background: linear-gradient(135deg, rgba(252, 238, 10, 0.2), var(--ink-2) 70%);
 	}
 
 	.big {
@@ -506,8 +506,8 @@
 
 	.mini-bar {
 		height: 0.35rem;
-		border-radius: 999px;
-		background: #1e293b;
+		border-radius: 0;
+		background: var(--panel-2);
 		overflow: hidden;
 		margin-top: 0.2rem;
 	}
@@ -515,7 +515,7 @@
 	.mini-bar span {
 		display: block;
 		height: 100%;
-		background: linear-gradient(90deg, #2563eb, #22c55e);
+		background: linear-gradient(90deg, var(--yellow), var(--yellow));
 	}
 
 	.goal-grid {
@@ -547,9 +547,9 @@
 		gap: 0.55rem;
 		align-content: start;
 		padding: 0.75rem;
-		border-radius: 12px;
-		border: 1px solid #1f2937;
-		background: #0b1220;
+		border-radius: 0;
+		border: 1px solid var(--line);
+		background: var(--ink-2);
 	}
 
 	.record-head {
@@ -584,7 +584,7 @@
 
 	dt {
 		font-size: 0.75rem;
-		color: #94a3b8;
+		color: var(--muted);
 		text-transform: uppercase;
 		letter-spacing: 0.03em;
 	}
@@ -615,22 +615,22 @@
 	.rung {
 		font-size: 0.78rem;
 		padding: 0.12rem 0.45rem;
-		border-radius: 999px;
-		border: 1px solid #334155;
-		color: #cbd5e1;
+		border-radius: 0;
+		border: 1px solid var(--line-2);
+		color: var(--text-dim);
 	}
 
 	.rung {
 		border-style: dashed;
-		color: #93c5fd;
-		border-color: #1d4ed8;
+		color: var(--cyan);
+		border-color: var(--cyan);
 	}
 
 	.rung.done {
 		border-style: solid;
-		border-color: #166534;
-		background: rgba(22, 101, 52, 0.25);
-		color: #bbf7d0;
+		border-color: rgba(0, 240, 255, 0.4);
+		background: rgba(0, 240, 255, 0.1);
+		color: var(--cyan);
 	}
 
 	.more {

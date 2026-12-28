@@ -41,9 +41,9 @@
 		align-items: center;
 		gap: 0.6rem;
 		padding: 0.5rem 0.65rem;
-		border-radius: 10px;
-		border: 1px solid #1f2937;
-		background: #0b1220;
+		border-radius: 0;
+		border: 1px solid var(--line);
+		background: var(--ink-2);
 	}
 
 	.compact li {
@@ -54,13 +54,13 @@
 
 	li.kind-milestone_plate,
 	li.kind-goal_completed {
-		border-color: #a16207;
-		background: linear-gradient(90deg, rgba(161, 98, 7, 0.22), #0b1220 70%);
+		border-color: rgba(252, 238, 10, 0.55);
+		background: linear-gradient(90deg, rgba(252, 238, 10, 0.11), var(--ink-2) 70%);
 	}
 
 	li.kind-milestone_round,
 	li.kind-milestone_lifetime_volume {
-		border-color: #1d4ed8;
+		border-color: var(--cyan);
 	}
 
 	.icon {

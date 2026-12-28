@@ -8,7 +8,6 @@
 		fetchActivePlan,
 		fetchActiveSession,
 		fetchDashboard,
-		fetchExerciseNames,
 		fetchProgressOverview,
 		fetchSessionRecap,
 		finishWorkout,
@@ -31,6 +30,8 @@
 	import { pushToast } from '$lib/toast';
 	import { formatPlates, usesBarbell, warmupSets, type WarmupSet } from '$lib/barbell';
 	import AchievementList from '$lib/components/achievement-list.svelte';
+	import ExercisePicker from '$lib/components/exercise-picker.svelte';
+	import { invalidateKnownExercises } from '$lib/exercise-options';
 	import GoalProgress from '$lib/components/goal-progress.svelte';
 	import { achievementIcon, isLiveCelebration, sortAchievements } from '$lib/progress';
 	import {
@@ -62,7 +63,8 @@
 
 	type PromptRequest = {
 		title: string;
-		inputType: 'number' | 'text';
+		/** 'exercise' shows the exercise picker (search your exercises + Strava's catalog). */
+		inputType: 'number' | 'text' | 'exercise';
 		initial: string;
 		hint?: string;
 		validate: (value: string) => string | null;
@@ -79,7 +81,6 @@
 	let timerHandle: ReturnType<typeof setInterval> | null = null;
 	let exitMenuOpen = $state(false);
 	let exercisesOpen = $state(false);
-	let exerciseNames = $state<string[]>([]);
 	/** Weight chosen for an exercise during this workout (entry id -> kg). */
 	let weightOverrides = $state<Record<number, number>>({});
 
@@ -442,7 +443,7 @@
 		const name = await openPrompt({
 			title: `Swap ${currentName} for…`,
 			hint: "Swapped exercises are logged but don't change the plan's progression",
-			inputType: 'text',
+			inputType: 'exercise',
 			initial: '',
 			validate: (v) => (v ? null : 'Enter an exercise name')
 		});
@@ -450,6 +451,7 @@
 		const { [entryId]: _dropped, ...rest } = weightOverrides;
 		weightOverrides = rest;
 		await runAction(() => swapExercise(entryId, name), `Swapped to ${name}`);
+		invalidateKnownExercises();
 	}
 
 	async function onAddExercise(event: SubmitEvent) {
@@ -476,15 +478,13 @@
 		);
 		if (added) {
 			addName = '';
+			invalidateKnownExercises();
 			if (!timerHandle) restartSetTimer();
 		}
 	}
 
 	async function openExercises() {
 		exercisesOpen = true;
-		if (exerciseNames.length === 0) {
-			exerciseNames = await fetchExerciseNames().catch(() => []);
-		}
 	}
 
 	// ------------------------------------------------------------ start / finish
@@ -651,7 +651,7 @@
 			Rest target {formatTimer(currentExpectedRestSeconds())}
 		</p>
 		<p class="set-description">
-			<span class="set-exercise">{currentSetExerciseName()}</span>
+			<span class="set-exercise glitch">{currentSetExerciseName()}</span>
 			{#if currentSetTargetLine()}
 				<span class="set-target">{currentSetTargetLine()}</span>
 				<span class="set-tools">
@@ -718,7 +718,7 @@
 
 		{#if exercisesOpen}
 			<div class="modal-backdrop" role="presentation">
-				<div class="modal exercises-modal" role="dialog" aria-modal="true" aria-label="Exercises">
+				<div class="modal cut-panel exercises-modal" role="dialog" aria-modal="true" aria-label="Exercises">
 					<div class="modal-head">
 						<span class="modal-title">Exercises</span>
 						<button type="button" onclick={() => (exercisesOpen = false)}>Close</button>
@@ -748,12 +748,7 @@
 					</ul>
 					<form class="add-exercise" onsubmit={onAddExercise}>
 						<span class="modal-subtitle">Add exercise</span>
-						<input placeholder="Exercise name" list="exercise-names" bind:value={addName} disabled={loading} />
-						<datalist id="exercise-names">
-							{#each exerciseNames as name}
-								<option value={name}></option>
-							{/each}
-						</datalist>
+						<ExercisePicker bind:value={addName} placeholder="Search or name an exercise" inline disabled={loading} />
 						<div class="add-grid">
 							<label>Sets <input type="number" min="1" step="1" bind:value={addSets} /></label>
 							<label>Reps <input type="number" min="1" step="1" bind:value={addReps} /></label>
@@ -767,7 +762,7 @@
 
 		{#if exitMenuOpen}
 			<div class="modal-backdrop" role="presentation">
-				<div class="modal" role="dialog" aria-modal="true" aria-label="Exit workout">
+				<div class="modal cut-panel" role="dialog" aria-modal="true" aria-label="Exit workout">
 					<span class="modal-title">Exit workout</span>
 					<button type="button" class="primary" onclick={() => onFinishWorkout('Workout ended early')} disabled={loading}>
 						Finish now (save &amp; progress)
@@ -780,29 +775,35 @@
 
 		{#if prompt}
 			<div class="modal-backdrop prompt-backdrop" role="presentation">
-				<div class="modal" role="dialog" aria-modal="true" aria-label={prompt.title}>
+				<div class="modal cut-panel" role="dialog" aria-modal="true" aria-label={prompt.title}>
 					<label>
 						<span class="modal-title">{prompt.title}</span>
 						{#if prompt.hint}<span class="subtle">{prompt.hint}</span>{/if}
-						<!-- svelte-ignore a11y_autofocus -->
-						<input
-							type={prompt.inputType}
-							min={prompt.inputType === 'number' ? 0 : undefined}
-							step={prompt.inputType === 'number' ? 'any' : undefined}
-							list={prompt.inputType === 'text' ? 'exercise-names-prompt' : undefined}
-							autofocus
-							bind:value={promptValue}
-							disabled={loading}
-							onkeydown={(e) => {
-								if (e.key === 'Enter') submitPrompt();
-								if (e.key === 'Escape') closePrompt(null);
-							}}
-						/>
-						<datalist id="exercise-names-prompt">
-							{#each exerciseNames as name}
-								<option value={name}></option>
-							{/each}
-						</datalist>
+						{#if prompt.inputType === 'exercise'}
+							<ExercisePicker
+								bind:value={promptValue}
+								placeholder="Search or name an exercise"
+								inline
+								autofocus
+								disabled={loading}
+								onenter={() => submitPrompt()}
+								onescape={() => closePrompt(null)}
+							/>
+						{:else}
+							<!-- svelte-ignore a11y_autofocus -->
+							<input
+								type={prompt.inputType}
+								min={prompt.inputType === 'number' ? 0 : undefined}
+								step={prompt.inputType === 'number' ? 'any' : undefined}
+								autofocus
+								bind:value={promptValue}
+								disabled={loading}
+								onkeydown={(e) => {
+									if (e.key === 'Enter') submitPrompt();
+									if (e.key === 'Escape') closePrompt(null);
+								}}
+							/>
+						{/if}
 					</label>
 					{#if promptError}
 						<p class="banner error modal-error">{promptError}</p>
@@ -936,7 +937,7 @@
 
 	{#if prompt}
 		<div class="modal-backdrop fixed" role="presentation">
-			<div class="modal" role="dialog" aria-modal="true" aria-label={prompt.title}>
+			<div class="modal cut-panel" role="dialog" aria-modal="true" aria-label={prompt.title}>
 				<label>
 					<span class="modal-title">{prompt.title}</span>
 					{#if prompt.hint}<span class="subtle">{prompt.hint}</span>{/if}
@@ -981,15 +982,16 @@
 
 
 	.plate-line {
+		font-family: var(--mono);
 		font-size: 0.95rem;
-		color: #94a3b8;
+		color: var(--cyan);
 	}
 
 	.warmups {
 		width: min(100%, 420px);
 		text-align: left;
-		border: 1px solid #1f2937;
-		border-radius: 10px;
+		border: 1px solid var(--line);
+		border-radius: 0;
 		padding: 0.55rem 0.8rem;
 	}
 
@@ -997,7 +999,7 @@
 		font-size: 0.8rem;
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
-		color: #94a3b8;
+		color: var(--muted);
 	}
 
 	.warmups ul {
@@ -1058,8 +1060,11 @@
 	}
 
 	.session-name {
+		font-family: var(--mono);
 		font-size: 0.85rem;
-		color: #94a3b8;
+		letter-spacing: 0.16em;
+		text-transform: uppercase;
+		color: var(--pink);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -1074,11 +1079,6 @@
 	}
 
 	button.link {
-		background: none;
-		border: none;
-		padding: 0;
-		color: #60a5fa;
-		text-decoration: underline;
 		font-size: 0.95rem;
 	}
 
@@ -1108,7 +1108,15 @@
 	}
 
 	.modal-subtitle {
-		font-weight: 700;
+		font-family: var(--mono);
+		font-size: 0.8rem;
+		letter-spacing: 0.18em;
+		text-transform: uppercase;
+		color: var(--pink);
+	}
+
+	.modal-subtitle::before {
+		content: '// ';
 	}
 
 	.entry-list {
@@ -1125,13 +1133,13 @@
 		align-items: center;
 		gap: 0.6rem;
 		flex-wrap: wrap;
-		border: 1px solid #1f2937;
-		border-radius: 10px;
+		border: 1px solid var(--line);
+		border-radius: 0;
 		padding: 0.5rem 0.6rem;
 	}
 
 	.entry-row.done {
-		border-color: #166534;
+		border-color: rgba(0, 240, 255, 0.4);
 	}
 
 	.entry-row.skipped {
@@ -1141,6 +1149,17 @@
 	.entry-info {
 		display: grid;
 		gap: 0.1rem;
+	}
+
+	.entry-info strong {
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+	}
+
+	.entry-info .subtle {
+		font-family: var(--mono);
+		font-size: 0.85rem;
+		letter-spacing: 0.04em;
 	}
 
 	.entry-actions {
@@ -1156,7 +1175,7 @@
 	.add-exercise {
 		display: grid;
 		gap: 0.5rem;
-		border-top: 1px solid #1f2937;
+		border-top: 1px solid var(--line);
 		padding-top: 0.7rem;
 	}
 
@@ -1293,10 +1312,14 @@
 
 	.rest-target {
 		margin: 0;
-		font-size: 0.95rem;
-		color: #94a3b8;
+		font-family: var(--mono);
+		letter-spacing: 0.12em;
+		text-transform: uppercase;
+		font-size: 0.9rem;
+		color: var(--muted);
 	}
 
+	/* Rest-target text follows the (unthemed) clock's colours. */
 	.rest-target.warn {
 		color: #f59e0b;
 	}
@@ -1309,19 +1332,24 @@
 		margin: 0;
 		display: grid;
 		gap: 0.25rem;
-		color: #e2e8f0;
+		color: var(--white);
 	}
 
 	.set-exercise {
-		font-size: clamp(1.35rem, 5.2vw, 2.1rem);
+		--glitch: 1.5px;
+		font-size: clamp(1.5rem, 6vw, 2.4rem);
 		font-weight: 700;
-		line-height: 1.1;
+		line-height: 1.05;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
 	}
 
 	.set-target {
-		font-size: clamp(1.02rem, 4.1vw, 1.45rem);
+		font-family: var(--mono);
+		font-size: clamp(1rem, 4vw, 1.35rem);
 		line-height: 1.2;
-		color: #cbd5e1;
+		letter-spacing: 0.04em;
+		color: var(--text-dim);
 	}
 
 	.session-actions {
@@ -1333,24 +1361,40 @@
 		margin-top: auto;
 	}
 
-	.action-ring {
-		padding: 4px;
-		border-radius: 999px;
+	/* Complete / fail, as on iOS: solid yellow and pink outline, cut corners. */
+	.action-ring,
+	.play-ring {
+		--ring-cut: 18px;
+		padding: 5px;
+		border: 2px solid;
+		border-radius: 0;
+		clip-path: polygon(
+			0 0,
+			calc(100% - var(--ring-cut)) 0,
+			100% var(--ring-cut),
+			100% 100%,
+			var(--ring-cut) 100%,
+			0 calc(100% - var(--ring-cut))
+		);
 	}
 
-	.success-ring {
-		border: 5px solid #16a34a;
+	.success-ring,
+	.play-ring {
+		border-color: var(--yellow);
+		box-shadow: inset 0 0 18px rgba(252, 238, 10, 0.25);
 	}
 
 	.fail-ring {
-		border: 5px solid #dc2626;
+		border-color: var(--pink);
+		box-shadow: inset 0 0 18px rgba(255, 46, 151, 0.2);
 	}
 
 	.action-btn {
+		--btn-cut: 13px;
 		width: 5.25rem;
 		height: 5.25rem;
 		padding: 0;
-		border-radius: 999px;
+		border-radius: 0;
 		font-size: 2rem;
 		font-weight: 700;
 		display: inline-flex;
@@ -1358,20 +1402,24 @@
 		justify-content: center;
 	}
 
-	.success-btn {
-		background: #16a34a;
-		border-color: #15803d;
+	.success-btn,
+	.success-btn:hover:not(:disabled) {
+		background: var(--yellow);
+		border-color: var(--yellow);
+		color: #000;
 	}
 
-	.fail-btn {
-		background: #dc2626;
-		border-color: #b91c1c;
+	.fail-btn,
+	.fail-btn:hover:not(:disabled) {
+		background: rgba(255, 46, 151, 0.08);
+		border: 2px solid var(--pink);
+		color: var(--pink);
 	}
 
 	.modal-backdrop {
 		position: absolute;
 		inset: 0;
-		background: rgba(2, 6, 23, 0.72);
+		background: rgba(0, 0, 0, 0.72);
 		display: grid;
 		place-items: center;
 		padding: 1rem;
@@ -1379,10 +1427,10 @@
 	}
 
 	.modal {
+		--edge: var(--line-2);
 		width: min(100%, 320px);
-		background: #111827;
-		border: 1px solid #334155;
-		border-radius: 12px;
+		background: var(--panel);
+		border-radius: 0;
 		padding: 0.85rem;
 		display: grid;
 		gap: 0.7rem;
@@ -1395,8 +1443,12 @@
 	}
 
 	.modal-title {
-		font-size: 1.2rem;
+		font-family: var(--head);
+		font-size: 1.3rem;
 		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--white);
 	}
 
 	.modal-actions {
@@ -1465,17 +1517,12 @@
 		margin-left: auto;
 	}
 
-	.play-ring {
-		border: 5px solid #2563eb;
-		padding: 4px;
-		border-radius: 999px;
-	}
-
 	.play-btn {
+		--btn-cut: 13px;
 		width: 5.25rem;
 		height: 5.25rem;
 		padding: 0;
-		border-radius: 999px;
+		border-radius: 0;
 		font-size: 2rem;
 		font-weight: 700;
 		display: inline-flex;
@@ -1486,11 +1533,15 @@
 	.link-btn {
 		display: inline-block;
 		padding: 0.55rem 0.85rem;
-		border-radius: 10px;
-		background: #2563eb;
-		border: 1px solid #1d4ed8;
-		color: #fff;
+		border-radius: 0;
+		background: var(--yellow);
+		border: 1px solid var(--yellow);
+		color: #000;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
 		text-decoration: none;
+		clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
 	}
 
 	@media (max-width: 760px) {
@@ -1553,10 +1604,10 @@
 
 	.on-the-line span {
 		padding: 0.25rem 0.6rem;
-		border-radius: 999px;
-		border: 1px solid #a16207;
-		background: rgba(161, 98, 7, 0.22);
-		color: #fde68a;
+		border-radius: 0;
+		border: 1px solid rgba(252, 238, 10, 0.55);
+		background: rgba(252, 238, 10, 0.11);
+		color: var(--yellow);
 		font-size: 0.92rem;
 		font-weight: 600;
 	}
@@ -1564,7 +1615,7 @@
 	.on-the-line .on-the-line-label {
 		border: none;
 		background: none;
-		color: #94a3b8;
+		color: var(--muted);
 		font-weight: 400;
 		text-transform: uppercase;
 		letter-spacing: 0.05em;
@@ -1583,8 +1634,8 @@
 	}
 
 	.recap.has-wins {
-		border-color: #a16207;
-		background: linear-gradient(160deg, rgba(161, 98, 7, 0.18), #111827 55%);
+		border-color: rgba(252, 238, 10, 0.55);
+		background: linear-gradient(160deg, rgba(252, 238, 10, 0.09), var(--panel) 55%);
 	}
 
 	.recap-head {
@@ -1623,8 +1674,17 @@
 		gap: 0.1rem;
 	}
 
+	.recap-stats .subtle {
+		font-family: var(--mono);
+		font-size: 0.75rem;
+		letter-spacing: 0.16em;
+		text-transform: uppercase;
+		color: var(--muted);
+	}
+
 	.recap-stats strong {
-		font-size: 1.25rem;
+		font-size: 1.5rem;
+		color: var(--yellow);
 	}
 
 	.goal-stack {
@@ -1633,7 +1693,7 @@
 	}
 
 	.progress-link {
-		color: #93c5fd;
+		color: var(--cyan);
 		text-decoration: none;
 		font-size: 0.9rem;
 		justify-self: start;

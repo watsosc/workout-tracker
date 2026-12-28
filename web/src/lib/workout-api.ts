@@ -3,15 +3,16 @@ import type {
 	ActivePlan,
 	AddExerciseToPlanInput,
 	BaselineOverrideInput,
+	CatalogExercise,
 	CreateGoalInput,
 	Dashboard,
 	ExerciseCatalogMatch,
 	PlanSummary,
 	ExerciseEquipmentType,
-	ExerciseOption,
 	ExerciseProgressPoint,
 	Goal,
 	HeartRateSample,
+	KnownExercise,
 	ProgressOverview,
 	SeedExerciseInput,
 	SeedWorkoutInput,
@@ -298,6 +299,9 @@ const exercisesQuery = `
 		exercises {
 			id
 			name
+			stravaExerciseType
+			stravaName
+			stravaLabel
 		}
 	}
 `;
@@ -513,8 +517,8 @@ const completeSetMutation = `
 `;
 
 const finishWorkoutMutation = `
-	mutation FinishWorkout($sessionId: Int!) {
-		finishWorkout(sessionId: $sessionId) {
+	mutation FinishWorkout($sessionId: Int!, $timeZone: String, $utcOffsetSeconds: Int) {
+		finishWorkout(sessionId: $sessionId, timeZone: $timeZone, utcOffsetSeconds: $utcOffsetSeconds) {
 			id
 			status
 			finishedAt
@@ -727,8 +731,8 @@ export async function fetchSessionRecap(
 	return data.sessionRecap;
 }
 
-export async function fetchExercises(): Promise<ExerciseOption[]> {
-	const data = await gql<{ exercises: ExerciseOption[] }>(exercisesQuery);
+export async function fetchExercises(): Promise<KnownExercise[]> {
+	const data = await gql<{ exercises: KnownExercise[] }>(exercisesQuery);
 	return data.exercises;
 }
 
@@ -905,8 +909,23 @@ export async function completeSet(input: {
 	await gql(completeSetMutation, input);
 }
 
+/** Where this browser is right now, sent when a workout is completed (e.g. for Strava's local time). */
+export function clientTimeZone(now: Date = new Date()): { timeZone: string | null; utcOffsetSeconds: number } {
+	let timeZone: string | null = null;
+	try {
+		timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+	} catch {
+		timeZone = null;
+	}
+	// getTimezoneOffset() is minutes *behind* UTC (e.g. 300 in New York in winter).
+	return { timeZone, utcOffsetSeconds: -now.getTimezoneOffset() * 60 };
+}
+
 export async function finishWorkout(sessionId: number): Promise<WorkoutSession> {
-	const data = await gql<{ finishWorkout: WorkoutSession }>(finishWorkoutMutation, { sessionId });
+	const data = await gql<{ finishWorkout: WorkoutSession }>(finishWorkoutMutation, {
+		sessionId,
+		...clientTimeZone()
+	});
 	return data.finishWorkout;
 }
 
@@ -961,8 +980,14 @@ export function addSet(entryId: number): Promise<WorkoutSession> {
 }
 
 export async function fetchExerciseNames(): Promise<string[]> {
-	const data = await gql<{ exercises: { name: string }[] }>(`query Exercises { exercises { name } }`);
-	return data.exercises.map((e) => e.name);
+	return (await fetchExercises()).map((e) => e.name);
+}
+
+export async function fetchExerciseCatalog(): Promise<CatalogExercise[]> {
+	const data = await gql<{ exerciseCatalog: CatalogExercise[] }>(
+		`query ExerciseCatalog { exerciseCatalog { sourceExerciseId canonicalName movementCategory equipmentType aliases } }`
+	);
+	return data.exerciseCatalog;
 }
 
 // ---------------------------------------------------------------- editing history

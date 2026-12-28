@@ -72,7 +72,7 @@
 							{ x: 0, y: avgY },
 							{ x: Math.max(1, lastX), y: avgY }
 						],
-						borderColor: 'rgba(241, 245, 249, 0.92)',
+						borderColor: 'rgba(246, 246, 248, 0.85)',
 						borderWidth: 1.35,
 						pointRadius: 0,
 						pointHoverRadius: 0,
@@ -83,7 +83,7 @@
 					},
 					{
 						data: points,
-						borderColor: '#22c55e',
+						borderColor: '#ff2e97', // theme pink, as on iOS
 						borderWidth: 2,
 						pointRadius: 0,
 						pointHitRadius: 6,
@@ -121,13 +121,14 @@
 						min: 0,
 						max: Math.max(1, lastX),
 						grid: {
-							color: 'rgba(71, 85, 105, 0.25)'
+							color: 'rgba(58, 58, 77, 0.35)'
 						},
 						border: {
-							color: 'rgba(148, 163, 184, 0.75)'
+							color: 'rgba(140, 140, 163, 0.75)'
 						},
 						ticks: {
-							color: '#cbd5e1',
+							color: '#c3c3d3',
+							font: { family: "'Share Tech Mono', monospace" },
 							maxTicksLimit: xTickLimit(lastX),
 							callback(value) {
 								return formatSeconds(Math.max(0, Math.round(Number(value))));
@@ -141,13 +142,14 @@
 							axis.ticks = yTickValues.map((value) => ({ value }));
 						},
 						grid: {
-							color: 'rgba(71, 85, 105, 0.45)'
+							color: 'rgba(58, 58, 77, 0.6)'
 						},
 						border: {
-							color: 'rgba(148, 163, 184, 0.75)'
+							color: 'rgba(140, 140, 163, 0.75)'
 						},
 						ticks: {
-							color: '#cbd5e1',
+							color: '#c3c3d3',
+							font: { family: "'Share Tech Mono', monospace" },
 							callback(value) {
 								return `${Math.round(Number(value))} bpm`;
 							}

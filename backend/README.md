@@ -21,26 +21,24 @@ uvicorn app.main:app --reload
 - `STRAVA_REDIRECT_URI` (optional, required to enable Strava OAuth/export)
 - `STRAVA_SCOPES` (optional, default: `activity:write,read`)
 
-## Exercise catalog (canonical + autocomplete support)
+## Exercise catalog (Strava exercise types)
 
-The backend now supports a canonical exercise catalog with equipment metadata.
+Every exercise is linked to one of Strava's ~650 strength-training exercise types
+(`app/data/strava_exercise_types.json`, from https://developers.strava.com/docs/uploads/), which is
+what its sets are uploaded to Strava as. The list is synced into the catalog tables at startup;
+there is nothing to run by hand.
 
-Main GraphQL fields:
-- `exerciseCatalogSearch(query:, limit:)`
-- `exerciseCatalogItem(catalogItemId:)`
-- `linkExerciseToCatalog(exerciseId:, catalogItemId:)`
+- Picking a catalog exercise uses its name (e.g. "Barbell Back Squat").
+- Any other name is a custom exercise, linked to `TOTAL_BODY_GENERIC`.
+- Exercises that existed before the catalog keep their names and were linked once to the closest
+  type (`app/strava_exercises.py`), e.g. "Squat" -> Barbell Back Squat. The Strava name is then
+  shown as a label beside the custom name.
 
-Sync from wger (manual run):
-
-```bash
-cd backend
-source .venv/bin/activate
-python -m app.sync_wger_catalog --page-limit 100
-```
-
-Useful flags:
-- `--max-items 200` (partial sync)
-- `--no-deactivate-missing` (do not deactivate missing source items)
+GraphQL:
+- `exerciseCatalog` - the whole list (clients cache it; iOS uses it offline)
+- `exercises { name stravaExerciseType stravaName stravaLabel }`
+- `exerciseCatalogSearch(query:, limit:)`, `exerciseCatalogItem(catalogItemId:)`
+- `linkExerciseToCatalog(exerciseId:, catalogItemId:)` - change an exercise's Strava type
 
 ## Sign-in
 

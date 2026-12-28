@@ -50,7 +50,7 @@ class PlanRunStatus(str, enum.Enum):
 
 
 class ExerciseCatalogSource(str, enum.Enum):
-    WGER = "WGER"
+    STRAVA = "STRAVA"  # Strava's strength-training exercise types (see exercise_catalog.py)
     MANUAL = "MANUAL"
 
 
@@ -161,7 +161,7 @@ class ExerciseCatalogItem(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     source: Mapped[ExerciseCatalogSource] = mapped_column(
-        Enum(ExerciseCatalogSource), default=ExerciseCatalogSource.WGER, index=True
+        Enum(ExerciseCatalogSource), default=ExerciseCatalogSource.STRAVA, index=True
     )
     source_exercise_id: Mapped[str] = mapped_column(String(64), index=True)
     canonical_name: Mapped[str] = mapped_column(String(200))
@@ -320,6 +320,10 @@ class WorkoutSession(Base):
     )
     started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Where the client was when the workout was completed (IANA name, e.g. "America/New_York",
+    # and its UTC offset at that moment). Used to show local start times, e.g. on Strava.
+    time_zone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    utc_offset_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     notes: Mapped[str | None] = mapped_column(String, nullable=True)
     # Idempotency key for workouts uploaded by offline-capable clients (see logWorkout).
     client_id: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)

@@ -276,8 +276,8 @@ mutation CompleteSet(
 ## 7) Finish workout
 
 ```graphql
-mutation FinishWorkout($sessionId: Int!) {
-  finishWorkout(sessionId: $sessionId) {
+mutation FinishWorkout($sessionId: Int!, $timeZone: String, $utcOffsetSeconds: Int) {
+  finishWorkout(sessionId: $sessionId, timeZone: $timeZone, utcOffsetSeconds: $utcOffsetSeconds) {
     id
     status
     startedAt
@@ -285,6 +285,11 @@ mutation FinishWorkout($sessionId: Int!) {
   }
 }
 ```
+
+`timeZone` (IANA name, e.g. `"America/New_York"`) and `utcOffsetSeconds` (e.g. `-18000`) are
+optional and describe where the client was when the workout was completed. They're stored on the
+session and used for local start times (e.g. on Strava). `logWorkout`'s `LogWorkoutInput` accepts
+the same two fields.
 
 ---
 
@@ -604,8 +609,14 @@ mutation SendWorkoutToStrava($sessionId: Int!) {
 ```
 
 Behavior:
-- If heart-rate samples are present for the session, backend uses Strava **TCX upload** flow.
-- If no heart-rate samples are present, backend falls back to Strava **create activity** flow.
+- Workouts with completed sets are sent as a Strava **JSON strength-training upload**
+  (`data_type=json`, `sport_type=WeightTraining`): each set carries a Strava `exercise_type`,
+  reps and weight (kg, as logged, i.e. per hand for paired dumbbells), in the order completed.
+  Heart-rate samples, if any, go in the `heartrate` stream. Each set's type is the Strava type its
+  exercise is linked to (custom exercises are `TOTAL_BODY_GENERIC`; see "Exercise catalog" in
+  `backend/README.md`).
+- Workouts with no completed sets fall back to Strava **create activity** (no set data).
+- Local start time uses the session's recorded time zone, else the user's most recent one, else UTC.
 
 ---
 
@@ -755,3 +766,32 @@ mutation { setExerciseWeightPerHand(exerciseId: 7, perHand: false) { ok message 
 Exposed as `weightPerHand` / `weightPerHandAuto` / `weightPerHandOverride` on `activePlan` exercises and
 `progressOverview.exerciseRecords`; `weightPerHand` on session entries; `weightPerHand` + `volumeKg` on
 `workoutHistory` exercises.
+
+---
+
+## Exercise catalog (Strava exercise types)
+
+```graphql
+query ExerciseCatalog {
+  exerciseCatalog {
+    sourceExerciseId   # Strava exercise_type, e.g. BARBELL_BACK_SQUAT
+    canonicalName      # "Barbell Back Squat"
+    movementCategory   # Strava's group, e.g. "Squat"
+    equipmentType
+    aliases
+  }
+}
+
+query Exercises {
+  exercises {
+    id
+    name                # your name, e.g. "Squat"
+    stravaExerciseType  # BARBELL_BACK_SQUAT
+    stravaName          # "Barbell Back Squat"
+    stravaLabel         # stravaName when it differs from name, else null
+  }
+}
+```
+
+Creating an exercise by name (plans, `addExerciseToWorkout`, `swapExercise`, `logWorkout`) links
+it to the catalog item with that exact name, or to `TOTAL_BODY_GENERIC` for any other name.

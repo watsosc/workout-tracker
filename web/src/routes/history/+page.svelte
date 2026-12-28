@@ -390,8 +390,8 @@
 	.edit-panel {
 		display: grid;
 		gap: 0.6rem;
-		border: 1px solid #334155;
-		border-radius: 10px;
+		border: 1px solid var(--line-2);
+		border-radius: 0;
 		padding: 0.7rem;
 	}
 
@@ -407,9 +407,9 @@
 		margin-left: 0.35rem;
 		font-size: 0.72rem;
 		padding: 0.05rem 0.4rem;
-		border-radius: 999px;
-		border: 1px solid #f59e0b;
-		color: #f59e0b;
+		border-radius: 0;
+		border: 1px solid var(--yellow);
+		color: var(--yellow);
 		white-space: nowrap;
 	}
 
@@ -424,12 +424,12 @@
 	}
 
 	.history-item {
-		border: 1px solid #1f2937;
-		border-radius: 10px;
+		border: 1px solid var(--line);
+		border-radius: 0;
 		padding: 0.7rem;
 		display: grid;
 		gap: 0.65rem;
-		background: #0b1220;
+		background: var(--ink-2);
 	}
 
 	.history-head {
@@ -482,9 +482,10 @@
 	.hr-chart-wrap {
 		display: grid;
 		padding: 0.4rem;
-		border-radius: 8px;
-		border: 1px solid #1e293b;
-		background: #050b16;
+		border-radius: 0;
+		border: 1px solid var(--line);
+		border-left: 3px solid var(--pink);
+		background: #000;
 	}
 
 	table {
@@ -496,7 +497,7 @@
 	th,
 	td {
 		padding: 0.45rem;
-		border-bottom: 1px solid #1f2937;
+		border-bottom: 1px solid var(--line);
 		text-align: left;
 	}
 

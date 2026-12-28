@@ -75,6 +75,17 @@ final class LocalWorkoutTests: XCTestCase {
         XCTAssertEqual(entries[2]["exerciseName"] as? String, "Plank")
     }
 
+    func testLogWorkoutInputIncludesTimeZoneWhenRecorded() throws {
+        XCTAssertNil(workout.logWorkoutInput()["timeZone"], "older queued workouts send no zone")
+
+        var finished = workout
+        let newYork = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        finished.recordTimeZone(newYork, at: Date(timeIntervalSince1970: 1_796_166_000)) // Dec 2026 (EST)
+        let input = finished.logWorkoutInput()
+        XCTAssertEqual(input["timeZone"] as? String, "America/New_York")
+        XCTAssertEqual(input["utcOffsetSeconds"] as? Int, -18_000)
+    }
+
     func testEmptyWorkoutHasNoPlan() {
         store.discardActiveWorkout()
         store.startEmptyWorkout(name: "Hotel gym")

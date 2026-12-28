@@ -263,3 +263,23 @@ struct StravaSendResult: Codable {
     let activityId: String?
     let activityUrl: String?
 }
+
+/// One of Strava's strength-training exercise types (the server's exercise catalog).
+struct CatalogExercise: Codable, Hashable {
+    /// Strava `exercise_type`, e.g. BARBELL_BACK_SQUAT.
+    let sourceExerciseId: String
+    let canonicalName: String
+    /// Strava's group, e.g. "Squat".
+    let movementCategory: String?
+    let aliases: [String]
+}
+
+/// An exercise that already exists on the server (used in a plan or workout).
+struct KnownExercise: Codable, Hashable {
+    let id: Int
+    let name: String
+    let stravaExerciseType: String?
+    let stravaName: String?
+    /// The Strava name when the exercise has its own (custom) name, else nil.
+    let stravaLabel: String?
+}

@@ -56,9 +56,9 @@
 		display: grid;
 		gap: 0.35rem;
 		padding: 0.6rem 0.7rem;
-		border: 1px solid #1f2937;
-		border-radius: 10px;
-		background: #0b1220;
+		border: 1px solid var(--line);
+		border-radius: 0;
+		background: var(--ink-2);
 	}
 
 	.goal.compact {
@@ -82,32 +82,32 @@
 	.badge {
 		font-size: 0.7rem;
 		padding: 0.1rem 0.4rem;
-		border-radius: 999px;
-		border: 1px solid #334155;
-		color: #cbd5e1;
+		border-radius: 0;
+		border: 1px solid var(--line-2);
+		color: var(--text-dim);
 		text-transform: uppercase;
 		letter-spacing: 0.03em;
 	}
 
 	.badge.plate {
-		border-color: #a16207;
-		color: #facc15;
+		border-color: rgba(252, 238, 10, 0.55);
+		color: var(--yellow);
 	}
 
 	.badge.round_number {
-		border-color: #1d4ed8;
-		color: #93c5fd;
+		border-color: var(--cyan);
+		color: var(--cyan);
 	}
 
 	.badge.custom {
-		border-color: #7c3aed;
-		color: #c4b5fd;
+		border-color: var(--pink);
+		color: var(--pink);
 	}
 
 	.badge.workout_volume,
 	.badge.lifetime_volume {
-		border-color: #0e7490;
-		color: #67e8f9;
+		border-color: rgba(0, 240, 255, 0.45);
+		color: var(--cyan);
 	}
 
 	.remove {
@@ -115,26 +115,26 @@
 		line-height: 1;
 		background: transparent;
 		border-color: transparent;
-		color: #94a3b8;
+		color: var(--muted);
 	}
 
 	.bar {
 		height: 0.5rem;
-		border-radius: 999px;
-		background: #1e293b;
+		border-radius: 0;
+		background: var(--panel-2);
 		overflow: hidden;
 	}
 
 	.bar span {
 		display: block;
 		height: 100%;
-		border-radius: 999px;
-		background: linear-gradient(90deg, #2563eb, #22c55e);
+		border-radius: 0;
+		background: linear-gradient(90deg, var(--yellow), var(--yellow));
 		transition: width 0.4s ease;
 	}
 
 	.achieved .bar span {
-		background: #22c55e;
+		background: var(--yellow);
 	}
 
 	.goal-meta {
@@ -148,7 +148,7 @@
 	.note {
 		margin: 0;
 		font-size: 0.85rem;
-		color: #94a3b8;
+		color: var(--muted);
 		font-style: italic;
 	}
 </style>

@@ -8,6 +8,7 @@ from strawberry.fastapi import GraphQLRouter
 from . import auth
 from .config import DEFAULT_USER_NAME
 from .db import Base, apply_sqlite_migrations, db_session, engine
+from .exercise_catalog import port_unlinked_exercises, sync_strava_catalog
 from .models import User
 from .schema import DEFAULT_USER_ID, schema
 
@@ -52,6 +53,10 @@ def on_startup() -> None:
         if not session.get(User, DEFAULT_USER_ID):
             session.add(User(id=DEFAULT_USER_ID, name=DEFAULT_USER_NAME))
             session.commit()
+        sync_strava_catalog(session)
+        for name, exercise_type in port_unlinked_exercises(session):
+            logger.info("Linked exercise %r to Strava type %s", name, exercise_type)
+        session.commit()
         if not auth.auth_required(session):
             logger.warning(
                 "No login password is set: the API is open to anyone who can reach it. "

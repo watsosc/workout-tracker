@@ -79,7 +79,7 @@ test('full workout: log, adjust, undo, skip, add, finish, then edit and delete f
 		await pulldown.getByRole('button', { name: '+ Set' }).click();
 		await expect(pulldown).toContainText('0/3 sets');
 
-		await page.getByPlaceholder('Exercise name').fill('Plank');
+		await page.getByPlaceholder('Search or name an exercise').fill('Plank');
 		await page.getByLabel('Sets').fill('1');
 		await page.getByLabel('Reps').fill('1');
 		await page.getByRole('button', { name: 'Add', exact: true }).click();
@@ -135,14 +135,29 @@ test('empty workout outside the plan', async ({ page }) => {
 	await page.getByRole('button', { name: 'Start empty workout' }).click();
 	await answerPrompt(page, 'Hotel gym');
 
-	// The exercises panel opens so you can add the first exercise.
-	await page.getByPlaceholder('Exercise name').fill('Push-up');
+	// The exercises panel opens so you can add the first exercise. A name that isn't one of
+	// Strava's is a custom exercise (sent to Strava as the generic type).
+	const picker = page.getByPlaceholder('Search or name an exercise');
+	await picker.fill('Push-up');
+	await expect(page.getByRole('option', { name: 'Add custom “Push-up”' })).toBeVisible();
+	await expect(page.getByText('Custom exercise · Strava: Total Body (Generic)')).toBeVisible();
 	await page.getByLabel('Sets').fill('2');
 	await page.getByRole('button', { name: 'Add', exact: true }).click();
+
+	// Or pick one of Strava's exercises.
+	await picker.fill('goblet');
+	await page.getByRole('option', { name: 'Goblet Squat', exact: true }).click();
+	await expect(picker).toHaveValue('Goblet Squat');
+	await expect(page.getByText('Strava exercise · Squat')).toBeVisible();
+	await page.getByLabel('Sets').fill('1');
+	await page.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page.locator('.entry-row').filter({ hasText: 'Goblet Squat' })).toBeVisible();
 	await page.getByRole('button', { name: 'Close' }).click();
 
 	await expect(page.locator('.set-exercise')).toHaveText('Push-up');
 	await page.getByRole('button', { name: 'Mark set successful' }).click();
+	await page.getByRole('button', { name: 'Mark set successful' }).click();
+	await expect(page.locator('.set-exercise')).toHaveText('Goblet Squat');
 	await page.getByRole('button', { name: 'Mark set successful' }).click();
 	await page.getByRole('button', { name: 'Finish workout' }).click();
 	await expect(toast(page, 'Workout finished')).toBeVisible();

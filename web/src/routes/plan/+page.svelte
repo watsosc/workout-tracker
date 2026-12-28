@@ -16,6 +16,13 @@
 		setExerciseWeightPerHand
 	} from '$lib/workout-api';
 	import EquipmentSelect from '$lib/components/equipment-select.svelte';
+	import ExercisePicker from '$lib/components/exercise-picker.svelte';
+	import {
+		invalidateKnownExercises,
+		loadExerciseCatalog,
+		loadKnownExercises
+	} from '$lib/exercise-options';
+	import { templateExerciseName } from '$lib/exercise-search';
 	import WeightModeSelect from '$lib/components/weight-mode-select.svelte';
 	import { supportsWeightPerHand } from '$lib/equipment';
 	import type {
@@ -802,17 +809,43 @@
 		gzclpDropExerciseTarget = null;
 	}
 
-	function ensureDefaultGzclpDraft() {
+	/** Template exercises as Strava types (in order of preference), with a name to fall back on. */
+	const TEMPLATE_EXERCISES: Record<string, { types: string[]; fallback: string }> = {
+		squat: { types: ['BARBELL_BACK_SQUAT'], fallback: 'Squat' },
+		bench: { types: ['BARBELL_BENCH_PRESS'], fallback: 'Bench Press' },
+		pulldown: { types: ['LAT_PULLDOWN'], fallback: 'Lat Pulldown' },
+		pressdown: { types: ['CABLE_TRICEPS_PUSHDOWN'], fallback: 'Tricep Pressdowns' },
+		ohp: { types: ['OVERHEAD_BARBELL_PRESS'], fallback: 'Overhead Press' },
+		deadlift: { types: ['BARBELL_DEADLIFT'], fallback: 'Deadlift' },
+		row: { types: ['DUMBBELL_ROW'], fallback: 'Dumbbell Rows' },
+		curl: { types: ['STANDING_DUMBBELL_BICEPS_CURL', 'CURL_GENERIC'], fallback: 'Bicep Curls' }
+	};
+
+	/**
+	 * Pre-fill the GZCLP builder. Names reuse your existing exercises where one is linked to the
+	 * same Strava type (keeping its history), otherwise Strava's names.
+	 */
+	async function ensureDefaultGzclpDraft() {
+		if (gzclpDays.length > 0) return;
+		const [known, catalog] = await Promise.all([
+			loadKnownExercises().catch(() => []),
+			loadExerciseCatalog().catch(() => [])
+		]);
 		if (gzclpDays.length > 0) return;
 
 		const ex = (
-			name: string,
+			key: keyof typeof TEMPLATE_EXERCISES,
 			tier: Tier,
 			progressionKg: number,
 			startWeightKg: number = tier === 'T3' ? 30 : 0
 		): GzclpExerciseDraft => ({
 			id: crypto.randomUUID(),
-			name,
+			name: templateExerciseName(
+				TEMPLATE_EXERCISES[key].types,
+				TEMPLATE_EXERCISES[key].fallback,
+				known,
+				catalog
+			),
 			tier,
 			baseline1rm: '',
 			startWeight:
@@ -832,40 +865,40 @@
 				id: crypto.randomUUID(),
 				name: 'Day 1',
 				exercises: [
-					ex('Squat', 'T1', 2.5, 0),
-					ex('Bench Press', 'T2', 2.5, 0),
-					ex('Lat Pulldown', 'T3', 2.5, 35),
-					ex('Tricep Pressdowns', 'T3', 2.5, 25)
+					ex('squat', 'T1', 2.5, 0),
+					ex('bench', 'T2', 2.5, 0),
+					ex('pulldown', 'T3', 2.5, 35),
+					ex('pressdown', 'T3', 2.5, 25)
 				]
 			},
 			{
 				id: crypto.randomUUID(),
 				name: 'Day 2',
 				exercises: [
-					ex('Overhead Press', 'T1', 2.5, 0),
-					ex('Deadlift', 'T2', 5, 0),
-					ex('Dumbbell Rows', 'T3', 2.5, 25),
-					ex('Bicep Curls', 'T3', 2.5, 15)
+					ex('ohp', 'T1', 2.5, 0),
+					ex('deadlift', 'T2', 5, 0),
+					ex('row', 'T3', 2.5, 25),
+					ex('curl', 'T3', 2.5, 15)
 				]
 			},
 			{
 				id: crypto.randomUUID(),
 				name: 'Day 3',
 				exercises: [
-					ex('Bench Press', 'T1', 2.5, 0),
-					ex('Squat', 'T2', 2.5, 0),
-					ex('Lat Pulldown', 'T3', 2.5, 35),
-					ex('Tricep Pressdowns', 'T3', 2.5, 25)
+					ex('bench', 'T1', 2.5, 0),
+					ex('squat', 'T2', 2.5, 0),
+					ex('pulldown', 'T3', 2.5, 35),
+					ex('pressdown', 'T3', 2.5, 25)
 				]
 			},
 			{
 				id: crypto.randomUUID(),
 				name: 'Day 4',
 				exercises: [
-					ex('Deadlift', 'T1', 5, 0),
-					ex('Overhead Press', 'T2', 2.5, 0),
-					ex('Dumbbell Rows', 'T3', 2.5, 25),
-					ex('Bicep Curls', 'T3', 2.5, 15)
+					ex('deadlift', 'T1', 5, 0),
+					ex('ohp', 'T2', 2.5, 0),
+					ex('row', 'T3', 2.5, 25),
+					ex('curl', 'T3', 2.5, 15)
 				]
 			}
 		];
@@ -890,6 +923,7 @@
 		errorMessage = '';
 		try {
 			const result = await action();
+			invalidateKnownExercises();
 			await loadPlanPage();
 			if (!message && typeof result === 'string') message = result;
 			if (message) {
@@ -1284,9 +1318,9 @@
 			);
 		}
 		addExerciseProgression = formatDisplayWeight(validIncrementInDisplayUnit());
-		ensureDefaultGzclpDraft();
 		ensureDefaultCustomDraft();
 		loading = true;
+		void ensureDefaultGzclpDraft();
 		try {
 			await loadPlanPage();
 		} catch (error) {
@@ -1465,9 +1499,9 @@
 										<div class="row-grid">
 										<label>
 											Exercise
-											<input
-												bind:value={gzclpDays[dayIndex].exercises[exIndex].name}
-												oninput={(e) => setGzclpExerciseName(day.id, ex.id, e.currentTarget.value)}
+											<ExercisePicker
+												value={gzclpDays[dayIndex].exercises[exIndex].name}
+												onchange={(name) => setGzclpExerciseName(day.id, ex.id, name)}
 											/>
 										</label>
 										<label>
@@ -1633,7 +1667,7 @@
 										<div class="row-grid">
 										<label>
 											Exercise
-											<input bind:value={customDays[dayIndex].exercises[i].name} />
+											<ExercisePicker bind:value={customDays[dayIndex].exercises[i].name} />
 										</label>
 										<label>
 											Equipment
@@ -1746,7 +1780,7 @@
 			</label>
 			<label>
 				Exercise name
-				<input bind:value={addExerciseName} />
+				<ExercisePicker bind:value={addExerciseName} />
 			</label>
 			<label>
 				Equipment
@@ -1953,13 +1987,13 @@
 		align-items: center;
 		flex-wrap: wrap;
 		gap: 0.7rem;
-		border: 1px solid #1f2937;
-		border-radius: 10px;
+		border: 1px solid var(--line);
+		border-radius: 0;
 		padding: 0.7rem 0.8rem;
 	}
 
 	.plan-item-active {
-		border-color: #22c55e;
+		border-color: var(--yellow);
 	}
 
 	.plan-item-main {
@@ -1981,19 +2015,19 @@
 	.badge {
 		font-size: 0.72rem;
 		padding: 0.1rem 0.45rem;
-		border-radius: 999px;
-		border: 1px solid #374151;
-		color: #9ca3af;
+		border-radius: 0;
+		border: 1px solid var(--line-2);
+		color: var(--muted);
 	}
 
 	.badge-active {
-		border-color: #22c55e;
-		color: #22c55e;
+		border-color: var(--yellow);
+		color: var(--yellow);
 	}
 
 	.badge-completed {
-		border-color: #60a5fa;
-		color: #60a5fa;
+		border-color: var(--cyan);
+		color: var(--cyan);
 	}
 
 	.checkbox-row {
@@ -2037,8 +2071,8 @@
 	}
 
 	.day-card {
-		border: 1px solid #1f2937;
-		border-radius: 10px;
+		border: 1px solid var(--line);
+		border-radius: 0;
 		padding: 0.8rem;
 		display: grid;
 		gap: 0.7rem;
@@ -2053,8 +2087,8 @@
 
 	.exercise-row {
 		position: relative;
-		border: 1px solid #1f2937;
-		border-radius: 10px;
+		border: 1px solid var(--line);
+		border-radius: 0;
 		padding: 0.7rem;
 		display: grid;
 		gap: 0.6rem;
@@ -2067,7 +2101,7 @@
 		left: 0.45rem;
 		right: 0.45rem;
 		height: 2px;
-		border-radius: 999px;
+		border-radius: 0;
 		opacity: 0;
 	}
 
@@ -2086,12 +2120,12 @@
 
 	.exercise-row.drop-slot-valid.drop-before::before,
 	.exercise-row.drop-slot-valid.drop-after::after {
-		background: #3b82f6;
+		background: var(--cyan);
 	}
 
 	.exercise-row.drop-slot-invalid.drop-before::before,
 	.exercise-row.drop-slot-invalid.drop-after::after {
-		background: #9ca3af;
+		background: var(--muted);
 	}
 
 	.exercise-row-main {
@@ -2106,10 +2140,10 @@
 		height: 2rem;
 		padding: 0;
 		margin-top: 1.45rem;
-		border-radius: 8px;
-		background: #0b1220;
-		border: 1px solid #334155;
-		color: #94a3b8;
+		border-radius: 0;
+		background: var(--ink-2);
+		border: 1px solid var(--line-2);
+		color: var(--muted);
 		cursor: grab;
 		line-height: 1;
 		font-size: 1.05rem;
@@ -2129,12 +2163,12 @@
 		justify-content: center;
 		font-size: 1rem;
 		background: transparent;
-		border: 1px solid #7f1d1d;
-		color: #f87171;
+		border: 1px solid rgba(255, 46, 151, 0.12);
+		color: var(--pink);
 	}
 
 	.icon-danger:hover {
-		background: rgba(127, 29, 29, 0.2);
+		background: rgba(255, 46, 151, 0.12);
 	}
 
 	.row-grid {
@@ -2144,13 +2178,13 @@
 	}
 
 	.day-card.drop-target-valid {
-		border-color: #2563eb;
-		box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.35);
+		border-color: var(--yellow);
+		box-shadow: 0 0 0 2px rgba(252, 238, 10, 0.35);
 	}
 
 	.day-card.drop-target-invalid {
-		border-color: #6b7280;
-		box-shadow: 0 0 0 2px rgba(107, 114, 128, 0.35);
+		border-color: var(--muted);
+		box-shadow: 0 0 0 2px rgba(140, 140, 163, 0.35);
 	}
 
 </style>

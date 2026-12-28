@@ -184,26 +184,31 @@ def _request_multipart_json(
         raise StravaError(f"Strava API connection error: {exc}") from exc
 
 
-def upload_activity_tcx(
+def upload_activity(
     access_token: str,
-    tcx_bytes: bytes,
+    file_bytes: bytes,
     *,
+    data_type: str,
     filename: str,
+    content_type: str,
+    sport_type: str | None = None,
     name: str | None = None,
     description: str | None = None,
     trainer: int | None = None,
     commute: int | None = None,
     external_id: str | None = None,
 ) -> dict[str, Any]:
+    """POST /uploads. `sport_type` overrides whatever Strava would detect from the file."""
     fields: dict[str, Any] = {
-        "data_type": "tcx",
+        "data_type": data_type,
+        "sport_type": sport_type,
         "name": name,
         "description": description,
         "trainer": trainer,
         "commute": commute,
         "external_id": external_id,
     }
-    files = [("file", filename, "application/xml", tcx_bytes)]
+    files = [("file", filename, content_type, file_bytes)]
     return _request_multipart_json(
         "POST",
         "/api/v3/uploads",

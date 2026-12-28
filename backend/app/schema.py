@@ -4,11 +4,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import enum
+import json
 import re
 import secrets
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-import xml.etree.ElementTree as ET
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import strawberry
 from graphql import ExecutionResult, GraphQLError
@@ -75,7 +76,12 @@ from .strava import (
     get_upload,
     is_strava_configured,
     refresh_access_token,
-    upload_activity_tcx,
+    upload_activity,
+)
+from .exercise_catalog import (
+    CUSTOM_EXERCISE_TYPE,
+    catalog_item_for_new_exercise,
+    exercise_strava_label,
 )
 
 DEFAULT_USER_ID = 1
@@ -112,7 +118,7 @@ class GQLWorkoutSessionStatus(enum.Enum):
 
 @strawberry.enum
 class GQLExerciseCatalogSource(enum.Enum):
-    WGER = "WGER"
+    STRAVA = "STRAVA"
     MANUAL = "MANUAL"
 
 
@@ -145,6 +151,11 @@ class GQLWorkoutExportStatus(enum.Enum):
 class ExerciseType:
     id: int
     name: str
+    # The Strava exercise this is uploaded as (always set once the catalog has loaded).
+    strava_exercise_type: str | None = None
+    strava_name: str | None = None
+    # `strava_name` when it differs from `name` (a custom name), for showing beside it.
+    strava_label: str | None = None
 
 
 @strawberry.type
@@ -156,6 +167,7 @@ class ExerciseCatalogItemType:
     equipment_type: GQLEquipmentType
     movement_category: str | None
     primary_muscle: str | None
+    aliases: list[str] = strawberry.field(default_factory=list)
 
 
 @strawberry.type
@@ -635,6 +647,10 @@ class LogWorkoutInput:
     heart_rate_samples: list[HeartRateSampleInput] = strawberry.field(default_factory=list)
     # Set when the client resumed a workout that was started on the server (e.g. from web).
     session_id: int | None = None
+    # The client's IANA time zone (e.g. "America/New_York") and UTC offset in seconds when the
+    # workout was completed. Optional for older clients.
+    time_zone: str | None = None
+    utc_offset_seconds: int | None = None
 
 
 @strawberry.input
@@ -966,7 +982,9 @@ def _sets_volume_kg(
     return total
 
 
-def _build_strava_activity_payload(session, workout_session: WorkoutSession) -> dict[str, object]:
+def _build_strava_activity_payload(
+    session, workout_session: WorkoutSession, utc_offset_seconds: int = 0
+) -> dict[str, object]:
     workout = _get_optional(session, PlanWorkout, workout_session.plan_workout_id)
     run = _get_optional(session, PlanRun, workout_session.plan_run_id)
     plan = session.get(Plan, run.plan_id) if run else None
@@ -990,7 +1008,9 @@ def _build_strava_activity_payload(session, workout_session: WorkoutSession) -> 
     if elapsed_seconds <= 0:
         elapsed_seconds = max(1, total_set_duration_seconds)
 
-    start_local = _ensure_utc(workout_session.started_at).isoformat(timespec="seconds")
+    # Local wall-clock time with its offset, e.g. 2026-12-27T18:30:00-05:00.
+    local_zone = timezone(timedelta(seconds=utc_offset_seconds))
+    start_local = _ensure_utc(workout_session.started_at).astimezone(local_zone).isoformat(timespec="seconds")
 
     base_name = workout.name if workout else (workout_session.name or "Strength Workout")
     if plan and plan.name.strip():
@@ -1026,7 +1046,7 @@ def _build_strava_activity_payload(session, workout_session: WorkoutSession) -> 
 
     return {
         "name": name,
-        "sport_type": "WeightTraining",
+        "sport_type": STRAVA_STRENGTH_SPORT_TYPE,
         "start_date_local": start_local,
         "elapsed_time": elapsed_seconds,
         "description": description,
@@ -1035,77 +1055,158 @@ def _build_strava_activity_payload(session, workout_session: WorkoutSession) -> 
     }
 
 
-def _tcx_time(dt: datetime) -> str:
-    dt_utc = _ensure_utc(dt)
-    return dt_utc.isoformat(timespec="seconds").replace("+00:00", "Z")
+def _iso_z(dt: datetime) -> str:
+    return _ensure_utc(dt).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def _build_strava_tcx_bytes(session, workout_session: WorkoutSession) -> bytes:
+MAX_UTC_OFFSET_SECONDS = 14 * 3600
+
+
+def _apply_client_time_zone(
+    ws: WorkoutSession, time_zone: str | None, utc_offset_seconds: int | None
+) -> None:
+    """Record the client's time zone for a workout being completed.
+
+    The name is stored even if this server's tz database doesn't know it (an offline upload
+    shouldn't be rejected over that); the offset is then used instead when a local time is needed.
+    """
+    if utc_offset_seconds is not None:
+        if abs(utc_offset_seconds) > MAX_UTC_OFFSET_SECONDS:
+            raise ValueError("utc_offset_seconds must be within ±14 hours")
+        ws.utc_offset_seconds = utc_offset_seconds
+    name = (time_zone or "").strip()
+    if name:
+        if len(name) > 64:
+            raise ValueError("time_zone must be at most 64 characters")
+        ws.time_zone = name
+
+
+def _zone_offset_seconds(time_zone: str | None, at: datetime) -> int | None:
+    if not time_zone:
+        return None
+    try:
+        zone = ZoneInfo(time_zone)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+    offset = _ensure_utc(at).astimezone(zone).utcoffset()
+    return int(offset.total_seconds()) if offset is not None else None
+
+
+def _session_utc_offset_seconds(session, ws: WorkoutSession) -> int:
+    """UTC offset (seconds) in effect where and when the workout was started.
+
+    Prefers the session's own zone (DST-correct for its start time), then the offset the client
+    reported. Workouts logged before clients sent a zone borrow the user's most recent one.
+    """
+    candidates: list[tuple[str | None, int | None]] = [(ws.time_zone, ws.utc_offset_seconds)]
+    latest = session.execute(
+        select(WorkoutSession.time_zone, WorkoutSession.utc_offset_seconds)
+        .where(
+            WorkoutSession.user_id == ws.user_id,
+            WorkoutSession.id != ws.id,
+            or_(WorkoutSession.time_zone.is_not(None), WorkoutSession.utc_offset_seconds.is_not(None)),
+        )
+        .order_by(WorkoutSession.started_at.desc(), WorkoutSession.id.desc())
+        .limit(1)
+    ).first()
+    if latest:
+        candidates.append((latest[0], latest[1]))
+
+    for zone_name, offset in candidates:
+        resolved = _zone_offset_seconds(zone_name, ws.started_at)
+        if resolved is None:
+            resolved = offset
+        if resolved is not None:
+            return resolved
+    return 0
+
+
+STRAVA_STRENGTH_SPORT_TYPE = "WeightTraining"
+STRAVA_CREATOR_NAME = "Workout App"
+
+
+def _build_strava_strength_upload(
+    session, workout_session: WorkoutSession, utc_offset_seconds: int
+) -> dict | None:
+    """Strava's JSON strength-training upload document, or None if there are no sets to send.
+
+    Format: https://developers.strava.com/docs/uploads/ ("JSON - Strength Training").
+
+    Sets are sent in the order they were completed. `duration`/`start_time` are deliberately
+    omitted: the app's `duration_seconds` is the time since the previous set finished (rest
+    included), not how long the set itself took.
+    """
+    entry_rows = session.scalars(
+        select(SessionExerciseEntry)
+        .where(SessionExerciseEntry.session_id == workout_session.id)
+        .order_by(SessionExerciseEntry.id.asc())
+    ).all()
+    if not entry_rows:
+        return None
+    entry_order = {entry.id: position for position, entry in enumerate(entry_rows)}
+    exercise_by_entry = {entry.id: entry.exercise_id for entry in entry_rows}
+
+    set_rows = session.scalars(
+        select(SessionSet).where(SessionSet.entry_id.in_(list(entry_order)))
+    ).all()
+    sendable = [s for s in set_rows if s.completed and (s.reps_completed or 0) > 0]
+    if not sendable:
+        return None
+
+    # Each exercise is linked to the Strava type it's uploaded as; unlinked ones count as custom.
+    strava_type_by_exercise = dict(
+        session.execute(
+            select(Exercise.id, ExerciseCatalogItem.source_exercise_id)
+            .join(ExerciseCatalogItem, ExerciseCatalogItem.id == Exercise.catalog_item_id)
+            .where(Exercise.id.in_(set(exercise_by_entry.values())))
+        ).all()
+    )
+
+    def chronological(s: SessionSet) -> tuple:
+        done = _to_utc_naive(s.completed_at) if s.completed_at else datetime.max
+        return (done, entry_order[s.entry_id], s.set_index)
+
+    sets: list[dict] = []
+    for s in sorted(sendable, key=chronological):
+        exercise_type = strava_type_by_exercise.get(exercise_by_entry[s.entry_id], CUSTOM_EXERCISE_TYPE)
+        item: dict = {"exercise_type": exercise_type, "repetitions": int(s.reps_completed or 0)}
+        if s.weight_kg and s.weight_kg > 0:
+            # As logged: per implement for dumbbells/kettlebells done with one in each hand.
+            item["weight"] = round(float(s.weight_kg), 2)
+        sets.append(item)
+
+    start = _to_utc_naive(workout_session.started_at)
+    end = _to_utc_naive(workout_session.finished_at) if workout_session.finished_at else start
+    elapsed_seconds = max(1, int((end - start).total_seconds()))
+
+    doc: dict = {
+        "version": "1.0",
+        "start_time": _iso_z(start),
+        "utc_offset": int(utc_offset_seconds),
+        "elapsed_time": elapsed_seconds,
+        "creator": {"name": STRAVA_CREATOR_NAME},
+        "sets": sets,
+    }
+
     hr_rows = session.scalars(
         select(HeartRateSample)
         .where(HeartRateSample.session_id == workout_session.id)
         .order_by(HeartRateSample.recorded_at.asc(), HeartRateSample.id.asc())
     ).all()
+    times: list[int] = []
+    bpms: list[int] = []
+    for row in hr_rows:
+        offset = int((_to_utc_naive(row.recorded_at) - start).total_seconds())
+        if offset < 0 or offset > elapsed_seconds or row.bpm <= 0:
+            continue
+        if times and offset <= times[-1]:
+            continue  # one sample per second, strictly increasing
+        times.append(offset)
+        bpms.append(int(row.bpm))
+    if times:
+        doc["streams"] = {"time": times, "heartrate": bpms}
 
-    start_dt = _to_utc_naive(workout_session.started_at)
-    end_dt = _to_utc_naive(workout_session.finished_at) if workout_session.finished_at else start_dt
-    elapsed_seconds = max(1, int((end_dt - start_dt).total_seconds()))
-
-    tcx_ns = "http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2"
-    xsi_ns = "http://www.w3.org/2001/XMLSchema-instance"
-    schema_loc = (
-        "http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2 "
-        "http://www.garmin.com/xmlschemas/TrainingCenterDatabasev2.xsd"
-    )
-
-    ET.register_namespace("", tcx_ns)
-    ET.register_namespace("xsi", xsi_ns)
-
-    root = ET.Element(
-        f"{{{tcx_ns}}}TrainingCenterDatabase",
-        {f"{{{xsi_ns}}}schemaLocation": schema_loc},
-    )
-    activities = ET.SubElement(root, f"{{{tcx_ns}}}Activities")
-    activity = ET.SubElement(activities, f"{{{tcx_ns}}}Activity", {"Sport": "Other"})
-    ET.SubElement(activity, f"{{{tcx_ns}}}Id").text = _tcx_time(start_dt)
-
-    lap = ET.SubElement(activity, f"{{{tcx_ns}}}Lap", {"StartTime": _tcx_time(start_dt)})
-    ET.SubElement(lap, f"{{{tcx_ns}}}TotalTimeSeconds").text = str(elapsed_seconds)
-    ET.SubElement(lap, f"{{{tcx_ns}}}DistanceMeters").text = "0.0"
-    ET.SubElement(lap, f"{{{tcx_ns}}}Intensity").text = "Active"
-    ET.SubElement(lap, f"{{{tcx_ns}}}TriggerMethod").text = "Manual"
-
-    track = ET.SubElement(lap, f"{{{tcx_ns}}}Track")
-
-    def add_trackpoint(when: datetime, bpm: int | None = None) -> None:
-        point_time = _to_utc_naive(when)
-        tp = ET.SubElement(track, f"{{{tcx_ns}}}Trackpoint")
-        ET.SubElement(tp, f"{{{tcx_ns}}}Time").text = _tcx_time(point_time)
-        if bpm is not None:
-            hr = ET.SubElement(
-                tp,
-                f"{{{tcx_ns}}}HeartRateBpm",
-                {f"{{{xsi_ns}}}type": "HeartRateInBeatsPerMinute_t"},
-            )
-            ET.SubElement(hr, f"{{{tcx_ns}}}Value").text = str(int(bpm))
-
-    if hr_rows:
-        first_sample_time = _to_utc_naive(hr_rows[0].recorded_at)
-        if first_sample_time > start_dt:
-            add_trackpoint(start_dt)
-
-        for row in hr_rows:
-            add_trackpoint(_to_utc_naive(row.recorded_at), row.bpm)
-
-        last_sample_time = _to_utc_naive(hr_rows[-1].recorded_at)
-        if last_sample_time < end_dt:
-            add_trackpoint(end_dt)
-    else:
-        add_trackpoint(start_dt)
-        if end_dt > start_dt:
-            add_trackpoint(end_dt)
-
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return doc
 
 
 def _wait_for_strava_upload_activity_id(
@@ -1189,50 +1290,54 @@ def _send_workout_to_strava_with_session(
         )
         session.add(export_row)
 
-    payload = _build_strava_activity_payload(session, workout_session)
-    hr_count, _, _ = _session_heart_rate_stats(session, workout_session.id)
+    utc_offset_seconds = _session_utc_offset_seconds(session, workout_session)
+    payload = _build_strava_activity_payload(session, workout_session, utc_offset_seconds)
+    strength_doc = _build_strava_strength_upload(session, workout_session, utc_offset_seconds)
     upload_payload: dict | None = None
 
     try:
         access_token = _ensure_strava_access_token(session, user_id, connection)
 
-        if hr_count > 0:
-            tcx_bytes = _build_strava_tcx_bytes(session, workout_session)
-            filename = f"workout-session-{workout_session.id}.tcx"
-            upload_response = upload_activity_tcx(
+        if strength_doc is not None:
+            # Structured sets (and heart rate, if recorded) via Strava's JSON strength upload.
+            filename = f"workout-session-{workout_session.id}.json"
+            stream_points = len((strength_doc.get("streams") or {}).get("time") or [])
+            upload_payload = {
+                "mode": "json_upload",
+                # The HR stream can be thousands of points; keep the record small.
+                "file": {k: v for k, v in strength_doc.items() if k != "streams"},
+                "hr_stream_points": stream_points,
+            }
+            upload_response = upload_activity(
                 access_token,
-                tcx_bytes,
+                json.dumps(strength_doc, separators=(",", ":")).encode("utf-8"),
+                data_type="json",
                 filename=filename,
+                content_type="application/json",
+                sport_type=STRAVA_STRENGTH_SPORT_TYPE,
                 name=str(payload.get("name") or "Strength Workout"),
                 description=str(payload.get("description") or ""),
                 trainer=int(payload.get("trainer") or 1),
                 commute=int(payload.get("commute") or 0),
                 external_id=filename,
             )
-            upload_id_raw = upload_response.get("id")
+            upload_payload["upload_init"] = upload_response
+            upload_id_raw = upload_response.get("id_str") or upload_response.get("id")
             if upload_id_raw is None:
                 error = upload_response.get("error") or "missing upload id"
                 raise StravaError(f"Strava upload init failed: {error}")
 
-            upload_id = int(upload_id_raw)
-            activity_id, upload_status = _wait_for_strava_upload_activity_id(access_token, upload_id)
-            upload_payload = {
-                "mode": "tcx_upload",
-                "upload_init": upload_response,
-                "upload_final": upload_status,
-                "hr_sample_count": hr_count,
-            }
+            activity_id, upload_status = _wait_for_strava_upload_activity_id(access_token, int(upload_id_raw))
+            upload_payload["upload_final"] = upload_status
         else:
+            # No completed sets to describe (the JSON format requires at least one).
+            upload_payload = {"mode": "create_activity"}
             response = create_activity(access_token, payload)
-            activity_id_raw = response.get("id")
+            activity_id_raw = response.get("id_str") or response.get("id")
             if activity_id_raw is None:
                 raise StravaError("Strava response missing activity id")
             activity_id = str(activity_id_raw)
-            upload_payload = {
-                "mode": "create_activity",
-                "create_response": response,
-                "hr_sample_count": hr_count,
-            }
+            upload_payload["create_response"] = response
     except (StravaError, ValueError) as exc:
         export_row.status = WorkoutExportStatus.FAILED
         export_row.last_error = str(exc)[:780]
@@ -1296,37 +1401,25 @@ def _map_equipment_type(equipment: EquipmentType) -> GQLEquipmentType:
     return GQLEquipmentType(equipment.value)
 
 
-def _find_catalog_item_for_name(session, exercise_name: str) -> ExerciseCatalogItem | None:
-    key = _exercise_name_key(exercise_name)
-    if not key:
-        return None
-
-    alias_match = session.scalar(
-        select(ExerciseCatalogAlias)
-        .where(
-            and_(
-                ExerciseCatalogAlias.alias_normalized == key,
-                ExerciseCatalogAlias.is_active.is_(True),
-            )
-        )
-        .order_by(ExerciseCatalogAlias.id.asc())
-    )
-    if alias_match:
-        return session.get(ExerciseCatalogItem, alias_match.catalog_item_id)
-
-    return session.scalar(
-        select(ExerciseCatalogItem)
-        .where(
-            and_(
-                ExerciseCatalogItem.name_normalized == key,
-                ExerciseCatalogItem.is_active.is_(True),
-            )
-        )
-        .order_by(ExerciseCatalogItem.id.asc())
+def _catalog_item_type(item: ExerciseCatalogItem, aliases: list[str]) -> ExerciseCatalogItemType:
+    return ExerciseCatalogItemType(
+        id=item.id,
+        source=_map_catalog_source(item.source),
+        source_exercise_id=item.source_exercise_id,
+        canonical_name=item.canonical_name,
+        equipment_type=_map_equipment_type(item.equipment_type),
+        movement_category=item.movement_category,
+        primary_muscle=item.primary_muscle,
+        aliases=aliases,
     )
 
 
 def _get_or_create_exercise_by_name(session, exercise_name: str) -> Exercise:
+    """Find an exercise by name (case-insensitive), or create it.
+
+    New exercises are linked to the Strava catalog: a catalog name (e.g. "Barbell Back Squat")
+    links to that type, anything else is a custom exercise linked to TOTAL_BODY_GENERIC.
+    """
     name = exercise_name.strip()
     if not name:
         raise ValueError("exercise_name must not be empty")
@@ -1338,13 +1431,13 @@ def _get_or_create_exercise_by_name(session, exercise_name: str) -> Exercise:
     )
     if existing:
         if existing.catalog_item_id is None:
-            catalog_item = _find_catalog_item_for_name(session, name)
+            catalog_item = catalog_item_for_new_exercise(session, existing.name)
             if catalog_item:
                 existing.catalog_item_id = catalog_item.id
         return existing
 
-    catalog_item = _find_catalog_item_for_name(session, name)
-    exercise = Exercise(name=name, catalog_item_id=catalog_item.id if catalog_item else None)
+    catalog_item = catalog_item_for_new_exercise(session, name)
+    exercise = Exercise(name=name[:120], catalog_item_id=catalog_item.id if catalog_item else None)
     session.add(exercise)
     session.flush()
     return exercise
@@ -2381,8 +2474,40 @@ class Query:
     @strawberry.field
     def exercises(self) -> list[ExerciseType]:
         with db_session() as session:
-            rows = session.scalars(select(Exercise).order_by(Exercise.name.asc())).all()
-            return [ExerciseType(id=r.id, name=r.name) for r in rows]
+            rows = session.execute(
+                select(Exercise, ExerciseCatalogItem)
+                .outerjoin(ExerciseCatalogItem, ExerciseCatalogItem.id == Exercise.catalog_item_id)
+                .order_by(Exercise.name.asc())
+            ).all()
+            return [
+                ExerciseType(
+                    id=exercise.id,
+                    name=exercise.name,
+                    strava_exercise_type=item.source_exercise_id if item else None,
+                    strava_name=item.canonical_name if item else None,
+                    strava_label=exercise_strava_label(exercise.name, item.canonical_name if item else None),
+                )
+                for exercise, item in rows
+            ]
+
+    @strawberry.field
+    def exercise_catalog(self) -> list[ExerciseCatalogItemType]:
+        """Every exercise that can be picked: Strava's strength-training exercise types, in
+        Strava's order (grouped by `movementCategory`). Small enough (~650) to cache on clients."""
+        with db_session() as session:
+            items = session.scalars(
+                select(ExerciseCatalogItem)
+                .where(ExerciseCatalogItem.is_active.is_(True))
+                .order_by(ExerciseCatalogItem.id.asc())
+            ).all()
+            aliases: dict[int, list[str]] = defaultdict(list)
+            for alias in session.scalars(
+                select(ExerciseCatalogAlias)
+                .where(ExerciseCatalogAlias.is_active.is_(True))
+                .order_by(ExerciseCatalogAlias.id.asc())
+            ).all():
+                aliases[alias.catalog_item_id].append(alias.alias)
+            return [_catalog_item_type(item, aliases.get(item.id, [])) for item in items]
 
     @strawberry.field
     def exercise_catalog_item(self, catalog_item_id: int) -> ExerciseCatalogItemType | None:
@@ -2390,15 +2515,12 @@ class Query:
             row = session.get(ExerciseCatalogItem, catalog_item_id)
             if not row or not row.is_active:
                 return None
-            return ExerciseCatalogItemType(
-                id=row.id,
-                source=_map_catalog_source(row.source),
-                source_exercise_id=row.source_exercise_id,
-                canonical_name=row.canonical_name,
-                equipment_type=_map_equipment_type(row.equipment_type),
-                movement_category=row.movement_category,
-                primary_muscle=row.primary_muscle,
-            )
+            aliases = session.scalars(
+                select(ExerciseCatalogAlias.alias).where(
+                    ExerciseCatalogAlias.catalog_item_id == row.id, ExerciseCatalogAlias.is_active.is_(True)
+                )
+            ).all()
+            return _catalog_item_type(row, list(aliases))
 
     @strawberry.field
     def exercise_catalog_search(self, query: str, limit: int = 12) -> list[ExerciseCatalogMatchType]:
@@ -3917,13 +4039,21 @@ class Mutation:
             return _set_type(sset)
 
     @strawberry.mutation
-    def finish_workout(self, session_id: int) -> WorkoutSessionType:
+    def finish_workout(
+        self,
+        session_id: int,
+        time_zone: str | None = None,
+        utc_offset_seconds: int | None = None,
+    ) -> WorkoutSessionType:
+        """Complete an in-progress workout. `time_zone` (IANA name) and `utc_offset_seconds`
+        describe where the client is, so local start times (e.g. on Strava) come out right."""
         with db_session() as session:
             user = _get_default_user(session)
             ws = _get_user_session(session, user.id, session_id)
             if ws.status != WorkoutSessionStatus.IN_PROGRESS:
                 return _build_session_type(session, ws)
 
+            _apply_client_time_zone(ws, time_zone, utc_offset_seconds)
             _apply_finish(session, ws, _now_utc())
             session.commit()
             _maybe_auto_send_to_strava(session, ws)
@@ -4056,6 +4186,7 @@ class Mutation:
                 _insert_heart_rate_samples(session, ws.id, input.heart_rate_samples)
 
             session.flush()
+            _apply_client_time_zone(ws, input.time_zone, input.utc_offset_seconds)
             _apply_finish(session, ws, _to_utc_naive(input.finished_at))
             session.commit()
             _maybe_auto_send_to_strava(session, ws)

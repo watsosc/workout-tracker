@@ -1,0 +1,393 @@
+/*
+ * Edgerunners theme (shared look with the iOS app, see ios/WorkoutTrackerIOS/Shared/Theme.swift
+ * and design/preview/): inky blacks, neon yellow / magenta / cyan, hard cut-corner edges,
+ * Chakra Petch headlines and Share Tech Mono labels/data.
+ *
+ * The workout rest timer (seven-segment clock on /workout) is intentionally NOT themed, as on iOS.
+ */
+
+@font-face {
+	font-family: 'Chakra Petch';
+	src: url('/fonts/ChakraPetch-Medium.ttf') format('truetype');
+	font-weight: 400 500;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: 'Chakra Petch';
+	src: url('/fonts/ChakraPetch-SemiBold.ttf') format('truetype');
+	font-weight: 600;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: 'Chakra Petch';
+	src: url('/fonts/ChakraPetch-Bold.ttf') format('truetype');
+	font-weight: 700 900;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: 'Share Tech Mono';
+	src: url('/fonts/ShareTechMono-Regular.ttf') format('truetype');
+	font-weight: 400;
+	font-display: swap;
+}
+
+:root {
+	--ink: #040406;
+	--ink-2: #0a0a10;
+	--panel: #0d0d15;
+	--panel-2: #15151f;
+	--line: #262633;
+	--line-2: #3a3a4d;
+	--white: #f6f6f8;
+	--text-dim: #c3c3d3;
+	--muted: #8c8ca3;
+
+	--yellow: #fcee0a;
+	--pink: #ff2e97;
+	--cyan: #00f0ff;
+	--red: #ff003c;
+	--blue: #1e9bff;
+
+	--head: 'Chakra Petch', 'Eurostile', 'Arial Narrow', system-ui, sans-serif;
+	--mono: 'Share Tech Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+	/* Cut-corner sizes: panels and controls. */
+	--cut: 14px;
+	--cut-sm: 8px;
+
+	color-scheme: dark;
+	accent-color: var(--yellow);
+}
+
+/* ------------------------------------------------------------------ base */
+
+body {
+	margin: 0;
+	font-family: var(--head);
+	font-weight: 500;
+	color: var(--white);
+	background-color: var(--ink);
+	background-image:
+		/* faint scanlines, as on iOS */
+		repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.018) 0 1px, transparent 1px 3px),
+		radial-gradient(1200px 600px at 10% -10%, rgba(255, 46, 151, 0.12), transparent 60%),
+		radial-gradient(900px 500px at 110% 10%, rgba(0, 240, 255, 0.08), transparent 60%);
+	background-attachment: fixed;
+}
+
+::selection {
+	background: var(--yellow);
+	color: #000;
+}
+
+a {
+	color: var(--cyan);
+}
+
+h1,
+h2,
+h3,
+h4 {
+	font-family: var(--head);
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	line-height: 1.05;
+	margin: 0 0 0.5rem;
+}
+
+h1 {
+	color: var(--yellow);
+}
+
+code,
+kbd,
+.mono {
+	font-family: var(--mono);
+	letter-spacing: 0.04em;
+}
+
+hr {
+	border: 0;
+	border-top: 1px solid var(--line);
+}
+
+* {
+	scrollbar-color: var(--line-2) transparent;
+}
+
+th {
+	font-family: var(--mono);
+	font-weight: 400;
+	font-size: 0.78rem;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--muted);
+	text-align: left;
+}
+
+/* ------------------------------------------------------------------ panels */
+
+/* Cut-corner panel: top-right and bottom-left corners cut at 45°. The two pseudo-elements draw
+   the 1px edge along the cuts so the outline stays continuous. Override --edge for a coloured edge. */
+.card,
+.cut-panel {
+	--edge: var(--line);
+	position: relative;
+	background: var(--panel);
+	border: 1px solid var(--edge);
+	border-radius: 0;
+	padding: 1rem;
+	clip-path: polygon(
+		0 0,
+		calc(100% - var(--cut)) 0,
+		100% var(--cut),
+		100% 100%,
+		var(--cut) 100%,
+		0 calc(100% - var(--cut))
+	);
+}
+
+.card::before,
+.card::after,
+.cut-panel::before,
+.cut-panel::after {
+	content: '';
+	position: absolute;
+	width: var(--cut);
+	height: var(--cut);
+	pointer-events: none;
+	background: linear-gradient(
+		to top right,
+		transparent calc(50% - 0.8px),
+		var(--edge) calc(50% - 0.8px),
+		var(--edge) calc(50% + 0.8px),
+		transparent calc(50% + 0.8px)
+	);
+}
+
+.card::before,
+.cut-panel::before {
+	top: -1px;
+	right: -1px;
+}
+
+.card::after,
+.cut-panel::after {
+	bottom: -1px;
+	left: -1px;
+}
+
+.subtle {
+	color: var(--text-dim);
+}
+
+/* "// SECTION" kicker label. */
+.kicker {
+	font-family: var(--mono);
+	font-size: 0.78rem;
+	letter-spacing: 0.18em;
+	text-transform: uppercase;
+	color: var(--pink);
+}
+
+/* Red/cyan offset glitch on big headings. */
+.glitch {
+	--glitch: 2px;
+	text-shadow:
+		calc(var(--glitch) * -1) 0 0 var(--pink),
+		var(--glitch) 0 0 rgba(0, 240, 255, 0.9);
+}
+
+.banner {
+	padding: 0.6rem 0.8rem;
+	border: 1px solid var(--line-2);
+	border-left-width: 3px;
+	background: var(--ink-2);
+	font-family: var(--mono);
+	letter-spacing: 0.04em;
+}
+
+.banner.success {
+	border-color: rgba(0, 240, 255, 0.55);
+	border-left-color: var(--cyan);
+	background: rgba(0, 240, 255, 0.06);
+}
+
+.banner.error {
+	border-color: rgba(255, 0, 60, 0.55);
+	border-left-color: var(--red);
+	background: rgba(255, 0, 60, 0.08);
+}
+
+/* ------------------------------------------------------------------ controls */
+
+button,
+input,
+select,
+textarea {
+	font: inherit;
+}
+
+button {
+	--btn-cut: var(--cut-sm);
+	font-family: var(--head);
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+	background: var(--panel-2);
+	color: var(--white);
+	border: 1px solid var(--line-2);
+	border-radius: 0;
+	padding: 0.55rem 0.9rem;
+	cursor: pointer;
+	clip-path: polygon(
+		0 0,
+		calc(100% - var(--btn-cut)) 0,
+		100% var(--btn-cut),
+		100% 100%,
+		var(--btn-cut) 100%,
+		0 calc(100% - var(--btn-cut))
+	);
+	transition:
+		color 0.12s,
+		border-color 0.12s,
+		background-color 0.12s;
+}
+
+button:hover:not(:disabled) {
+	border-color: var(--cyan);
+	color: var(--cyan);
+}
+
+button:active:not(:disabled) {
+	transform: scale(0.98);
+}
+
+button:focus-visible {
+	outline: 2px solid var(--cyan);
+	outline-offset: -4px;
+}
+
+button:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+button.primary {
+	background: var(--yellow);
+	border-color: var(--yellow);
+	color: #000;
+	font-weight: 700;
+}
+
+button.primary:hover:not(:disabled) {
+	background: #fff45c;
+	border-color: #fff45c;
+	color: #000;
+}
+
+button.primary:focus-visible {
+	outline-color: #000;
+}
+
+button.danger {
+	background: transparent;
+	border-color: var(--pink);
+	color: var(--pink);
+}
+
+button.danger:hover:not(:disabled) {
+	background: rgba(255, 46, 151, 0.1);
+	border-color: var(--pink);
+	color: var(--pink);
+}
+
+/* Underlined mono text button, e.g. "CHANGE WEIGHT" (iOS NeonLinkStyle). */
+button.link {
+	background: none;
+	border: 0;
+	padding: 0;
+	clip-path: none;
+	font-family: var(--mono);
+	font-weight: 400;
+	letter-spacing: 0.12em;
+	color: var(--yellow);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+button.link:hover:not(:disabled) {
+	color: var(--white);
+}
+
+input,
+select,
+textarea {
+	background: var(--ink-2);
+	color: var(--white);
+	border: 1px solid var(--line-2);
+	border-radius: 0;
+	padding: 0.45rem 0.55rem;
+	width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+	font-family: var(--head);
+	font-weight: 500;
+	text-transform: none;
+	letter-spacing: normal;
+}
+
+input::placeholder,
+textarea::placeholder {
+	color: var(--muted);
+	opacity: 0.8;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+	outline: none;
+	border-color: var(--yellow);
+	box-shadow: 0 0 0 1px var(--yellow);
+}
+
+input[readonly] {
+	color: var(--text-dim);
+	background: transparent;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+	width: auto;
+	accent-color: var(--yellow);
+}
+
+input[type='range'] {
+	accent-color: var(--yellow);
+	padding: 0;
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+/* Field labels read like iOS form headers: small spaced mono caps. Text inside the controls
+   they wrap stays in the normal face. */
+label {
+	display: grid;
+	gap: 0.35rem;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-family: var(--mono);
+	font-size: 0.82rem;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--text-dim);
+}
+
+label :is(input, select, textarea, button) {
+	font-size: 1rem;
+}

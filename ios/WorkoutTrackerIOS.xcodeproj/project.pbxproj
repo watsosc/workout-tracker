@@ -48,6 +48,8 @@
 		A00100010001000100010062 /* ChakraPetch-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010052 /* ChakraPetch-Bold.ttf */; };
 		A00100010001000100010063 /* ShareTechMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010053 /* ShareTechMono-Regular.ttf */; };
 		A00100010001000100010070 /* NeonDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010070 /* NeonDialog.swift */; };
+		A00100010001000100010080 /* ExerciseSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010080 /* ExerciseSearch.swift */; };
+		A00100010001000100010081 /* ExerciseSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010081 /* ExerciseSearchTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -121,6 +123,8 @@
 		A00200010001000100010052 /* ChakraPetch-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ChakraPetch-Bold.ttf"; sourceTree = "<group>"; };
 		A00200010001000100010053 /* ShareTechMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ShareTechMono-Regular.ttf"; sourceTree = "<group>"; };
 		A00200010001000100010070 /* NeonDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeonDialog.swift; sourceTree = "<group>"; };
+		A00200010001000100010080 /* ExerciseSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseSearch.swift; sourceTree = "<group>"; };
+		A00200010001000100010081 /* ExerciseSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseSearchTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -224,6 +228,7 @@
 			children = (
 				A00200010001000100010018 /* Theme.swift */,
 				A00200010001000100010070 /* NeonDialog.swift */,
+				A00200010001000100010080 /* ExerciseSearch.swift */,
 				A00200010001000100010016 /* WorkoutActivityAttributes.swift */,
 				A00200010001000100010014 /* BarbellMath.swift */,
 				A00200010001000100010007 /* Formatters.swift */,
@@ -279,6 +284,7 @@
 				A00200010001000100010021 /* Fixtures.swift */,
 				A00200010001000100010022 /* BarbellMathTests.swift */,
 				A00200010001000100010023 /* LocalWorkoutTests.swift */,
+				A00200010001000100010081 /* ExerciseSearchTests.swift */,
 				A00200010001000100010024 /* OfflineWorkoutStoreTests.swift */,
 				A00200010001000100010025 /* LiveActivityTests.swift */,
 			);
@@ -459,6 +465,7 @@
 				A00100010001000100010018 /* Theme.swift in Sources */,
 				A00100010001000100010010 /* PlansView.swift in Sources */,
 				A00100010001000100010070 /* NeonDialog.swift in Sources */,
+				A00100010001000100010080 /* ExerciseSearch.swift in Sources */,
 				A00100010001000100010014 /* BarbellMath.swift in Sources */,
 				A00100010001000100010013 /* RestTimerNotifier.swift in Sources */,
 				A00100010001000100010012 /* OfflineWorkoutStore.swift in Sources */,
@@ -475,6 +482,7 @@
 				A00100010001000100010021 /* Fixtures.swift in Sources */,
 				A00100010001000100010022 /* BarbellMathTests.swift in Sources */,
 				A00100010001000100010023 /* LocalWorkoutTests.swift in Sources */,
+				A00100010001000100010081 /* ExerciseSearchTests.swift in Sources */,
 				A00100010001000100010024 /* OfflineWorkoutStoreTests.swift in Sources */,
 				A00100010001000100010025 /* LiveActivityTests.swift in Sources */,
 			);

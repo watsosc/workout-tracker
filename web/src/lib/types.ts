@@ -227,7 +227,28 @@ export type BaselineOverrideInput = {
 
 export type ExerciseEquipmentType = EquipmentType;
 
-export type ExerciseCatalogSource = 'WGER' | 'MANUAL';
+export type ExerciseCatalogSource = 'STRAVA' | 'MANUAL';
+
+/** One of Strava's strength-training exercise types (the exercise catalog). */
+export type CatalogExercise = {
+	/** Strava `exercise_type`, e.g. BARBELL_BACK_SQUAT. */
+	sourceExerciseId: string;
+	canonicalName: string;
+	/** Strava's group, e.g. "Squat". */
+	movementCategory: string | null;
+	equipmentType: ExerciseEquipmentType;
+	aliases: string[];
+};
+
+/** An exercise that already exists (has been used in a plan or workout). */
+export type KnownExercise = {
+	id: number;
+	name: string;
+	stravaExerciseType: string | null;
+	stravaName: string | null;
+	/** The Strava name when the exercise has its own (custom) name, else null. */
+	stravaLabel: string | null;
+};
 
 export type ExerciseCatalogMatch = {
 	catalogItemId: number;

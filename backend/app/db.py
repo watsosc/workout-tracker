@@ -259,6 +259,29 @@ def _migrate_plan_active_flags(conn) -> None:
             conn.exec_driver_sql("UPDATE plans SET is_active = 1 WHERE id = ?", (row[0],))
 
 
+def _migrate_workout_sessions_time_zone(conn) -> None:
+    if not _sqlite_table_exists(conn, "workout_sessions"):
+        return
+    columns = _sqlite_table_columns(conn, "workout_sessions")
+    if "time_zone" not in columns:
+        conn.exec_driver_sql("ALTER TABLE workout_sessions ADD COLUMN time_zone VARCHAR(64)")
+    if "utc_offset_seconds" not in columns:
+        conn.exec_driver_sql("ALTER TABLE workout_sessions ADD COLUMN utc_offset_seconds INTEGER")
+
+
+def _migrate_drop_wger_catalog(conn) -> None:
+    """The wger catalog sync was replaced by Strava's exercise list: drop any synced wger rows
+    (and unlink exercises from them; they're re-linked to Strava types at startup)."""
+    if not _sqlite_table_exists(conn, "exercise_catalog_items"):
+        return
+    wger_ids = "SELECT id FROM exercise_catalog_items WHERE source = 'WGER'"
+    if _sqlite_table_exists(conn, "exercises"):
+        conn.exec_driver_sql(f"UPDATE exercises SET catalog_item_id = NULL WHERE catalog_item_id IN ({wger_ids})")
+    if _sqlite_table_exists(conn, "exercise_catalog_aliases"):
+        conn.exec_driver_sql(f"DELETE FROM exercise_catalog_aliases WHERE catalog_item_id IN ({wger_ids})")
+    conn.exec_driver_sql("DELETE FROM exercise_catalog_items WHERE source = 'WGER'")
+
+
 def apply_sqlite_migrations() -> None:
     if not is_sqlite:
         return
@@ -272,6 +295,8 @@ def apply_sqlite_migrations() -> None:
         _migrate_workout_sessions_client_id(conn)
         _migrate_users_password_hash(conn)
         _migrate_flexible_workouts(conn)
+        _migrate_workout_sessions_time_zone(conn)
+        _migrate_drop_wger_catalog(conn)
 
 
 @contextmanager

@@ -239,7 +239,7 @@
 		return buildLineChart(labels, [
 			{
 				label: `Total volume (${volumeUnitLabel(weightUnit)})`,
-				color: '#38bdf8',
+				color: '#00f0ff', // theme cyan
 				values
 			}
 		]);
@@ -252,8 +252,8 @@
 			snapWeightToHalfStep(convertKgToUnit(p.estimated1rmKg, weightUnit))
 		);
 		return buildLineChart(labels, [
-			{ label: `Top set weight (${weightUnitLabel(weightUnit)})`, color: '#22c55e', values: topSet },
-			{ label: `Estimated 1RM (${weightUnitLabel(weightUnit)})`, color: '#f59e0b', values: est1rm }
+			{ label: `Top set weight (${weightUnitLabel(weightUnit)})`, color: '#fcee0a', values: topSet },
+			{ label: `Estimated 1RM (${weightUnitLabel(weightUnit)})`, color: '#ff2e97', values: est1rm }
 		]);
 	}
 
@@ -410,25 +410,26 @@
 	.chart {
 		width: 100%;
 		height: auto;
-		background: #0b1220;
-		border: 1px solid #1f2937;
-		border-radius: 10px;
+		background: var(--ink-2);
+		border: 1px solid var(--line);
+		border-radius: 0;
 		margin-top: 0.35rem;
 	}
 
 	.grid {
-		stroke: #1f2937;
+		stroke: var(--line);
 		stroke-width: 1;
 	}
 
 	.axis {
-		stroke: #64748b;
+		stroke: var(--muted);
 		stroke-width: 1.2;
 	}
 
 	.axis-label {
+		font-family: var(--mono);
 		font-size: 0.72rem;
-		fill: #94a3b8;
+		fill: var(--muted);
 	}
 
 	.axis-label.right {
@@ -444,7 +445,7 @@
 		flex-wrap: wrap;
 		gap: 0.85rem;
 		font-size: 0.9rem;
-		color: #cbd5e1;
+		color: var(--text-dim);
 	}
 
 	.dot {

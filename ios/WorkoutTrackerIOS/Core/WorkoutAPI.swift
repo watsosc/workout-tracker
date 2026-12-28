@@ -57,10 +57,21 @@ struct WorkoutAPI {
         ).logWorkout
     }
 
-    func fetchExerciseNames() async throws -> [String] {
-        struct Exercise: Decodable { let name: String }
-        struct Data: Decodable { let exercises: [Exercise] }
-        return try await client.execute("query { exercises { name } }", dataType: Data.self).exercises.map(\.name)
+    func fetchExercises() async throws -> [KnownExercise] {
+        struct Data: Decodable { let exercises: [KnownExercise] }
+        return try await client.execute(
+            "query { exercises { id name stravaExerciseType stravaName stravaLabel } }",
+            dataType: Data.self
+        ).exercises
+    }
+
+    /// Strava's exercise list (~650 items), for picking exercises (cached for offline use).
+    func fetchExerciseCatalog() async throws -> [CatalogExercise] {
+        struct Data: Decodable { let exerciseCatalog: [CatalogExercise] }
+        return try await client.execute(
+            "query { exerciseCatalog { sourceExerciseId canonicalName movementCategory aliases } }",
+            dataType: Data.self
+        ).exerciseCatalog
     }
 
     func fetchWorkoutSession(id: Int) async throws -> WorkoutSession? {

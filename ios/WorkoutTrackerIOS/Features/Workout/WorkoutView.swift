@@ -28,7 +28,9 @@ final class WorkoutViewModel: ObservableObject {
             async let serverSession = api.fetchActiveSession()
             let (prescription, session) = try await (rx, serverSession)
             store.cachePrescription(prescription)
-            if let names = try? await api.fetchExerciseNames() { store.cacheExerciseNames(names) }
+            let known = try? await api.fetchExercises()
+            let catalog = try? await api.fetchExerciseCatalog()
+            store.cacheExerciseOptions(known: known, catalog: catalog)
             if store.activeWorkout == nil, let session {
                 store.resumeServerWorkout(session, planName: prescription?.planName ?? "")
                 infoMessage = "Resumed the workout that was started on another device"
@@ -162,11 +164,16 @@ struct WorkoutView: View {
     @State private var confirmingDiscard = false
     @State private var weightEntry: WeightEntry?
     @State private var showingAddExercise = false
-    @State private var swapEntryIndex: Int?
+    @State private var swapTarget: SwapTarget?
     @State private var optionsEntryIndex: Int?
-    @State private var swapName = ""
     @State private var showingEmptyWorkoutName = false
     @State private var emptyWorkoutName = "Workout"
+
+    private struct SwapTarget: Identifiable {
+        let entryIndex: Int
+        let exerciseName: String
+        var id: Int { entryIndex }
+    }
 
     private struct WeightEntry: Identifiable {
         let entryIndex: Int
@@ -246,7 +253,7 @@ struct WorkoutView: View {
                 .neonSheet()
             }
             .sheet(isPresented: $showingAddExercise) {
-                AddExerciseSheet(unit: unit, suggestions: store.exerciseNames) { name, sets, reps, weight in
+                AddExerciseSheet(unit: unit, known: store.knownExercises, catalog: store.exerciseCatalog) { name, sets, reps, weight in
                     store.addExercise(name: name, sets: sets, reps: reps, weightKg: WeightMath.convertUnitToKg(weight, unit: unit))
                     showingAddExercise = false
                 } onCancel: {
@@ -259,22 +266,19 @@ struct WorkoutView: View {
                 title: { index in store.activeWorkout?.entries[safe: index]?.exerciseName ?? "Exercise" },
                 buttons: { index in exerciseOptions(index) }
             )
-            .neonDialog(
-                item: $swapEntryIndex,
-                title: { _ in "Swap exercise" },
-                message: { _ in "Swapped exercises are logged but don't change the plan's progression." },
-                text: $swapName,
-                placeholder: "Exercise name",
-                buttons: { index in
-                    [
-                        NeonDialogButton(title: "Swap", kind: .primary) {
-                            let name = swapName.trimmingCharacters(in: .whitespaces)
-                            if !name.isEmpty { store.swapExercise(entryIndex: index, to: name) }
-                        },
-                        .cancel()
-                    ]
+            .sheet(item: $swapTarget) { target in
+                SwapExerciseSheet(
+                    currentName: target.exerciseName,
+                    known: store.knownExercises,
+                    catalog: store.exerciseCatalog
+                ) { name in
+                    store.swapExercise(entryIndex: target.entryIndex, to: name)
+                    swapTarget = nil
+                } onCancel: {
+                    swapTarget = nil
                 }
-            )
+                .neonSheet()
+            }
             .neonDialog(
                 "Empty workout",
                 isPresented: $showingEmptyWorkoutName,
@@ -648,8 +652,7 @@ struct WorkoutView: View {
             buttons.append(NeonDialogButton(title: "Skip exercise", kind: .danger) { store.skipExercise(entryIndex: index) })
         }
         buttons.append(NeonDialogButton(title: "Swap exercise…") {
-            swapName = ""
-            swapEntryIndex = index
+            swapTarget = SwapTarget(entryIndex: index, exerciseName: entry.exerciseName)
         })
         buttons.append(NeonDialogButton(title: "Add a set") { store.addSet(entryIndex: index) })
         buttons.append(.cancel())
@@ -1228,9 +1231,188 @@ private struct WeightEntrySheet: View {
     }
 }
 
+// MARK: - Exercise picking
+
+/// Exercise name field for a Form: search your exercises and Strava's exercise list, browse
+/// Strava's list by category, or keep any other name as a custom exercise. The footer says how
+/// the name will appear on Strava.
+private struct ExerciseNameSection: View {
+    @Binding var name: String
+    let known: [KnownExercise]
+    let catalog: [CatalogExercise]
+    var header = "Exercise"
+
+    private var query: String { name.trimmingCharacters(in: .whitespaces) }
+
+    /// Search results while typing (hidden once the name is exactly something that exists).
+    private var results: [ExerciseChoice] {
+        guard !query.isEmpty, !ExerciseSearch.isExactMatch(query, known: known, catalog: catalog) else { return [] }
+        return ExerciseSearch.search(query, known: known, catalog: catalog, limit: 8)
+    }
+
+    /// Your exercises, before anything is typed.
+    private var yours: [ExerciseChoice] {
+        query.isEmpty ? ExerciseSearch.knownChoices(known: known, catalog: catalog) : []
+    }
+
+    var body: some View {
+        Section {
+            TextField("Search or name an exercise", text: $name)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.words)
+                .font(Neon.head(20, .bold))
+            ForEach(results + yours) { choice in
+                Button {
+                    name = choice.name
+                } label: {
+                    ExerciseChoiceRow(choice: choice)
+                }
+            }
+            if query.isEmpty, !catalog.isEmpty {
+                NavigationLink {
+                    StravaExerciseBrowser(known: known, catalog: catalog) { name = $0 }
+                } label: {
+                    Text("BROWSE \(catalog.count) STRAVA EXERCISES")
+                        .font(Neon.mono(14))
+                        .foregroundStyle(Neon.cyan)
+                }
+            }
+        } header: {
+            NeonSectionHeader(text: header)
+        } footer: {
+            if let hint = ExerciseSearch.describe(query, known: known, catalog: catalog) {
+                NeonFootnote(text: hint.uppercased())
+            }
+        }
+        .neonRows()
+    }
+}
+
+private struct ExerciseChoiceRow: View {
+    let choice: ExerciseChoice
+    var showCategory = true
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if choice.kind == .custom {
+                Text("ADD CUSTOM “\(choice.name.uppercased())”")
+                    .font(Neon.mono(14))
+                    .foregroundStyle(Neon.cyan)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(ExerciseSearch.customStravaName.uppercased())
+                    .font(Neon.mono(11))
+                    .foregroundStyle(Neon.muted)
+                    .lineLimit(1)
+            } else {
+                Text(choice.name.uppercased())
+                    .font(Neon.mono(14))
+                    .foregroundStyle(Neon.white)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let label = choice.label {
+                    Text(label.uppercased())
+                        .font(Neon.mono(11))
+                        .foregroundStyle(Neon.yellow)
+                        .lineLimit(1)
+                } else if showCategory, let category = choice.category {
+                    Text(category.uppercased())
+                        .font(Neon.mono(11))
+                        .foregroundStyle(Neon.muted)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// Strava's whole exercise list by category, with a filter. Picking one returns to the form.
+private struct StravaExerciseBrowser: View {
+    let known: [KnownExercise]
+    let catalog: [CatalogExercise]
+    let onPick: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var filter = ""
+
+    private var groups: [ExerciseChoiceGroup] {
+        let all = ExerciseSearch.browseCatalog(known: known, catalog: catalog)
+        let key = ExerciseSearch.normalize(filter)
+        guard !key.isEmpty else { return all }
+        return all.compactMap { group in
+            let groupMatches = ExerciseSearch.normalize(group.title).contains(key)
+            let hits = groupMatches ? group.choices : group.choices.filter { ExerciseSearch.normalize($0.name).contains(key) }
+            return hits.isEmpty ? nil : ExerciseChoiceGroup(title: group.title, choices: hits)
+        }
+    }
+
+    var body: some View {
+        Form {
+            ForEach(groups) { group in
+                Section {
+                    ForEach(group.choices) { choice in
+                        Button {
+                            onPick(choice.name)
+                            dismiss()
+                        } label: {
+                            ExerciseChoiceRow(choice: choice, showCategory: false)
+                        }
+                    }
+                } header: {
+                    NeonSectionHeader(text: group.title)
+                }
+                .neonRows()
+            }
+        }
+        .neonForm()
+        .searchable(text: $filter, prompt: "Filter")
+        .navigationTitle("STRAVA EXERCISES")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct SwapExerciseSheet: View {
+    let currentName: String
+    let known: [KnownExercise]
+    let catalog: [CatalogExercise]
+    let onSwap: (String) -> Void
+    let onCancel: () -> Void
+    @State private var name = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                ExerciseNameSection(name: $name, known: known, catalog: catalog, header: "Swap \(currentName) for")
+                Section {
+                    EmptyView()
+                } footer: {
+                    NeonFootnote(text: "SWAPPED EXERCISES ARE LOGGED BUT DON'T CHANGE THE PLAN'S PROGRESSION.")
+                }
+            }
+            .neonForm()
+            .navigationTitle("SWAP EXERCISE")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    NeonToolbarButton(title: "Cancel", color: Neon.muted, action: onCancel)
+                }
+                .neonToolbarItem()
+                ToolbarItem(placement: .confirmationAction) {
+                    NeonToolbarButton(title: "Swap") {
+                        onSwap(name.trimmingCharacters(in: .whitespaces))
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .neonToolbarItem()
+            }
+        }
+    }
+}
+
 private struct AddExerciseSheet: View {
     let unit: WeightUnit
-    let suggestions: [String]
+    let known: [KnownExercise]
+    let catalog: [CatalogExercise]
     let onAdd: (String, Int, Int, Double) -> Void
     let onCancel: () -> Void
     @State private var name = ""
@@ -1238,28 +1420,10 @@ private struct AddExerciseSheet: View {
     @State private var reps = 10
     @State private var weight = "0"
 
-    private var matches: [String] {
-        let query = name.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !query.isEmpty else { return [] }
-        return Array(suggestions.filter { $0.lowercased().contains(query) && $0.lowercased() != query }.prefix(5))
-    }
-
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField("Name", text: $name)
-                        .autocorrectionDisabled()
-                        .font(Neon.head(20, .bold))
-                    ForEach(matches, id: \.self) { match in
-                        Button(match.uppercased()) { name = match }
-                            .font(Neon.mono(14))
-                            .foregroundStyle(Neon.cyan)
-                    }
-                } header: {
-                    NeonSectionHeader(text: "Exercise")
-                }
-                .neonRows()
+                ExerciseNameSection(name: $name, known: known, catalog: catalog)
 
                 Section {
                     Stepper(value: $sets, in: 1...20) {
@@ -1297,7 +1461,7 @@ private struct AddExerciseSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     NeonToolbarButton(title: "Add") {
                         let value = Double(weight.replacingOccurrences(of: ",", with: ".")) ?? 0
-                        onAdd(name, sets, reps, max(0, value))
+                        onAdd(name.trimmingCharacters(in: .whitespaces), sets, reps, max(0, value))
                     }
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }

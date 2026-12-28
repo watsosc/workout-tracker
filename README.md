@@ -63,6 +63,7 @@ A **cost-first, single-user workout tracker** built for fast iteration and near-
   - Round numbers: 25/50/75/100 lb then every 50 lb (kg: every 10 to 100, then every 25)
   - Full plates on barbell lifts: 135/225/315/405… lb (kg: 60/100/140…)
   - Next best-workout volume and lifetime-volume milestones (1k, 2.5k, 5k, 10k, 25k…)
+- **Exercise picker** (web + iOS): search your exercises and Strava's ~650 strength exercises, or type any name for a custom exercise (sent to Strava as Total Body). Strava exercises upload to Strava with their exercise type; exercises with your own name show their Strava name as a label (e.g. "Squat · Barbell Back Squat").
 - **Exercise equipment** (Barbell, Dumbbell, Machine, Cable, Kettlebell, Bodyweight, Band, Other): set when creating a plan, adding an exercise, in the current plan layout, or on `/progress`. Defaults to auto-detect from the exercise catalog/name. Barbell lifts get plate goals, plates-per-side and warm-ups (web + iOS, via the `equipmentType` field).
 - **Per-hand dumbbell weights**: dumbbell (and paired kettlebell) weights are logged per hand, so volume counts both implements (×2). Weight records and milestones stay per hand. Single-implement moves (goblet squat, pullover, KB swing) default to total weight; override per exercise.
 - **Custom goals**: lift X for N reps, workout volume, lifetime volume (with optional note)
@@ -245,6 +246,11 @@ Notes:
 - `/analytics` charts and trends
 - `/history` workout/exercise history + Strava send actions
 - `/settings` units, 1RM updates, reset actions, Strava connect/disconnect + auto-send toggle (default off), delete plan
+
+The web app uses the same Edgerunners theme as the iOS app (`web/src/lib/theme.css`; iOS:
+`ios/WorkoutTrackerIOS/Shared/Theme.swift`; reference: `design/preview/`). Fonts (Chakra Petch,
+Share Tech Mono, OFL) are bundled in `web/static/fonts/`. As on iOS, the rest timer keeps its own
+green/amber/red look.
 
 ---
 
