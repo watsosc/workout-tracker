@@ -250,10 +250,10 @@
 		<p class="subtle">No active plan loaded.</p>
 	{/if}
 	{#if signedInAs}
-		<p class="subtle">
-			Signed in as <strong>{signedInAs}</strong>
+		<p class="subtle">Signed in as <strong>{signedInAs}</strong></p>
+		<div>
 			<button type="button" onclick={signOut}>Sign out</button>
-		</p>
+		</div>
 	{/if}
 </section>
 
@@ -287,9 +287,14 @@
 		</p>
 	{:else if stravaConnection.connected}
 		<div class="strava-status-row">
+			<!-- No token expiry shown: access tokens are short-lived and refreshed automatically
+			     before each upload, so there's nothing to renew by hand. -->
 			<p class="subtle">
-				Connected{stravaConnection.athleteId ? ` (athlete ${stravaConnection.athleteId})` : ''} · token
-				expires: {formatDate(stravaConnection.expiresAt)}
+				Connected{stravaConnection.athleteUsername
+					? ` as ${stravaConnection.athleteUsername}`
+					: stravaConnection.athleteId
+						? ` (athlete ${stravaConnection.athleteId})`
+						: ''}
 			</p>
 			<div class="strava-auto-send">
 				<button
