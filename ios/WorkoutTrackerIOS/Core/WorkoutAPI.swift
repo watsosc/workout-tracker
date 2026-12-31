@@ -146,9 +146,81 @@ struct WorkoutAPI {
         return try await client.execute(Self.activeSessionQuery, dataType: Data.self).activeWorkoutSession
     }
 
-    func fetchWorkoutHistory(limit: Int = 120) async throws -> [WorkoutHistoryItem] {
+    /// `unit` sets the unit used in achievement titles ("New heaviest Squat: 225 lb").
+    func fetchWorkoutHistory(limit: Int = 120, unit: WeightUnit = .lb) async throws -> [WorkoutHistoryItem] {
         struct Data: Decodable { let workoutHistory: [WorkoutHistoryItem] }
-        return try await client.execute(Self.historyQuery, variables: ["limit": limit], dataType: Data.self).workoutHistory
+        return try await client.execute(Self.historyQuery, variables: ["limit": limit, "unit": unit.rawValue], dataType: Data.self).workoutHistory
+    }
+
+    // MARK: Records & goals
+
+    func fetchProgressOverview(unit: WeightUnit) async throws -> ProgressOverview {
+        struct Data: Decodable { let progressOverview: ProgressOverview }
+        return try await client.execute(Self.progressOverviewQuery, variables: ["unit": unit.rawValue], dataType: Data.self).progressOverview
+    }
+
+    func fetchSessionRecap(sessionId: Int, unit: WeightUnit) async throws -> SessionRecap? {
+        struct Data: Decodable { let sessionRecap: SessionRecap? }
+        return try await client.execute(
+            Self.sessionRecapQuery,
+            variables: ["sessionId": sessionId, "unit": unit.rawValue],
+            dataType: Data.self
+        ).sessionRecap
+    }
+
+    @discardableResult
+    func createGoal(kind: GoalKind, targetValue: Double, unit: WeightUnit, exerciseId: Int?, targetReps: Int, note: String?) async throws -> Goal {
+        struct Result: Decodable { let ok: Bool; let message: String; let goal: Goal? }
+        struct Data: Decodable { let createGoal: Result }
+        var input: [String: Any] = [
+            "kind": kind.rawValue,
+            "targetValue": targetValue,
+            "unit": unit.rawValue,
+            "targetReps": targetReps
+        ]
+        if let exerciseId { input["exerciseId"] = exerciseId }
+        if let note, !note.isEmpty { input["note"] = note }
+        let result = try await client.execute(Self.createGoalMutation, variables: ["input": input], dataType: Data.self).createGoal
+        guard result.ok, let goal = result.goal else {
+            throw NSError(domain: "WorkoutAPI", code: 0, userInfo: [NSLocalizedDescriptionKey: result.message])
+        }
+        return goal
+    }
+
+    func deleteGoal(goalId: Int) async throws {
+        struct Data: Decodable { let deleteGoal: MutationResult }
+        let result = try await client.execute(
+            "mutation($g: Int!) { deleteGoal(goalId: $g) { ok message } }",
+            variables: ["g": goalId],
+            dataType: Data.self
+        ).deleteGoal
+        guard result.ok else { throw NSError(domain: "WorkoutAPI", code: 0, userInfo: [NSLocalizedDescriptionKey: result.message]) }
+    }
+
+    /// nil = back to auto-detect.
+    @discardableResult
+    func setExerciseEquipment(exerciseId: Int, equipment: Equipment?) async throws -> String {
+        struct Data: Decodable { let setExerciseEquipment: MutationResult }
+        let result = try await client.execute(
+            "mutation($e: Int!, $q: GQLEquipmentType) { setExerciseEquipment(exerciseId: $e, equipment: $q) { ok message } }",
+            variables: ["e": exerciseId, "q": equipment?.rawValue ?? NSNull()],
+            dataType: Data.self
+        ).setExerciseEquipment
+        guard result.ok else { throw NSError(domain: "WorkoutAPI", code: 0, userInfo: [NSLocalizedDescriptionKey: result.message]) }
+        return result.message
+    }
+
+    /// nil = the exercise's default (per hand for most dumbbell lifts).
+    @discardableResult
+    func setExerciseWeightPerHand(exerciseId: Int, perHand: Bool?) async throws -> String {
+        struct Data: Decodable { let setExerciseWeightPerHand: MutationResult }
+        let result = try await client.execute(
+            "mutation($e: Int!, $p: Boolean) { setExerciseWeightPerHand(exerciseId: $e, perHand: $p) { ok message } }",
+            variables: ["e": exerciseId, "p": perHand.map { $0 as Any } ?? NSNull()],
+            dataType: Data.self
+        ).setExerciseWeightPerHand
+        guard result.ok else { throw NSError(domain: "WorkoutAPI", code: 0, userInfo: [NSLocalizedDescriptionKey: result.message]) }
+        return result.message
     }
 
     func fetchExerciseProgress(exerciseId: Int, limit: Int = 120) async throws -> [ExerciseProgressPoint] {
@@ -259,6 +331,12 @@ private extension WorkoutAPI {
                     progressionValue
                     trainingMaxRatio
                     amrapLastSet
+                    equipment
+                    equipmentAuto
+                    equipmentOverride
+                    weightPerHand
+                    weightPerHandAuto
+                    weightPerHandOverride
                 }
             }
         }
@@ -358,6 +436,7 @@ private extension WorkoutAPI {
                 progressionProtocol
                 tier
                 expectedRestSeconds
+                weightPerHand
                 sets { id setIndex targetReps isAmrap repsCompleted weightKg durationSeconds completed completedAt skipped }
             }
         }
@@ -402,6 +481,7 @@ private extension WorkoutAPI {
                 progressionProtocol
                 tier
                 expectedRestSeconds
+                weightPerHand
                 sets {
                     id
                     setIndex
@@ -420,8 +500,8 @@ private extension WorkoutAPI {
     """
 
     static let historyQuery = """
-    query History($limit: Int!) {
-        workoutHistory(limit: $limit) {
+    query History($limit: Int!, $unit: String!) {
+        workoutHistory(limit: $limit, unit: $unit) {
             sessionId
             planRunId
             finishedAt
@@ -444,10 +524,76 @@ private extension WorkoutAPI {
                 completedSets
                 totalReps
                 topWeightKg
+                weightPerHand
+                volumeKg
             }
             personalRecords { exerciseName kind valueKg reps previousKg }
+            achievements { ...AchievementFields }
         }
     }
+    \(achievementFields)
+    """
+
+    static let achievementFields = """
+    fragment AchievementFields on AchievementType {
+        key kind sessionId achievedAt title detail exerciseId exerciseName valueKg previousValueKg reps goalKey
+    }
+    """
+
+    static let goalFields = """
+    fragment GoalFields on GoalType {
+        key source kind category title unit targetValue targetKg targetReps currentValue progress
+        achieved achievedAt achievedSessionId exerciseId exerciseName customGoalId note createdAt
+    }
+    """
+
+    static let progressOverviewQuery = """
+    query ProgressOverview($unit: String!) {
+        progressOverview(unit: $unit, recentLimit: 60) {
+            unit
+            stats {
+                totalWorkouts totalSets totalReps lifetimeVolumeKg bestWorkoutVolumeKg
+                bestWorkoutSessionId bestWorkoutAt bestWorkoutName achievementsLast30Days
+            }
+            exerciseRecords {
+                exerciseId exerciseName equipment equipmentAuto equipmentOverride isBarbell
+                weightPerHand weightPerHandAuto weightPerHandOverride
+                heaviest { ...LiftRecordFields }
+                bestEstimated1rm { ...LiftRecordFields }
+                bestWorkoutVolume { ...LiftRecordFields }
+                repMaxes { reps weightKg }
+                totalSets totalReps totalVolumeKg workoutCount firstAt lastAt
+            }
+            goals { ...GoalFields }
+            recentAchievements { ...AchievementFields }
+        }
+    }
+    fragment LiftRecordFields on LiftRecordType { valueKg weightKg reps sessionId achievedAt }
+    \(achievementFields)
+    \(goalFields)
+    """
+
+    static let sessionRecapQuery = """
+    query SessionRecap($sessionId: Int!, $unit: String!) {
+        sessionRecap(sessionId: $sessionId, unit: $unit) {
+            sessionId status finishedAt workoutName totalVolumeKg completedSets totalReps
+            achievements { ...AchievementFields }
+            nextGoals { ...GoalFields }
+        }
+    }
+    \(achievementFields)
+    \(goalFields)
+    """
+
+    static let createGoalMutation = """
+    mutation CreateGoal($input: CreateGoalInput!) {
+        createGoal(input: $input) {
+            ok
+            message
+            goal { ...GoalFields }
+        }
+    }
+    \(goalFields)
     """
 
     static let progressQuery = """

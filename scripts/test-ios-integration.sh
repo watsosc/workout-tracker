@@ -28,7 +28,7 @@ SERVER_PID=$!
 APP="$ROOT/ios/WorkoutTrackerIOS"
 xcrun swiftc -o "$WORK/harness" \
   "$APP/Models/WorkoutModels.swift" "$APP/Core/WeightUnit.swift" "$APP/Core/GraphQLClient.swift" \
-  "$APP/Core/WorkoutAPI.swift" "$APP/Core/OfflineWorkoutStore.swift" "$APP/Shared/BarbellMath.swift" \
+  "$APP/Core/WorkoutAPI.swift" "$APP/Core/OfflineWorkoutStore.swift" "$APP/Shared/BarbellMath.swift" "$APP/Shared/LiveRecords.swift" \
   "$ROOT/ios/IntegrationTests/main.swift"
 
 for _ in $(seq 1 50); do curl -sf "http://127.0.0.1:$PORT/health" >/dev/null && break; sleep 0.2; done

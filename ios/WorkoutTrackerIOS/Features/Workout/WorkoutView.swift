@@ -9,17 +9,25 @@ final class WorkoutViewModel: ObservableObject {
     @Published var errorMessage = ""
     @Published var infoMessage = ""
     @Published var now = Date()
+    /// Records/goals hit during this workout, shown as toasts.
+    @Published var toasts: [LiveWin] = []
+    /// Achievements of the workout that was just uploaded.
+    @Published var recap: SessionRecap?
 
     private var tickTask: Task<Void, Never>?
+    /// Wins already celebrated in the current workout (keyed by its clientId), so each is toasted once.
+    private var celebratedKeys: Set<String> = []
+    private var celebratedWorkoutId: String?
 
     deinit { tickTask?.cancel() }
 
-    func load(api: WorkoutAPI, store: OfflineWorkoutStore) async {
+    func load(api: WorkoutAPI, store: OfflineWorkoutStore, unit: WeightUnit) async {
         loading = true
         errorMessage = ""
         defer { loading = false }
 
         await store.syncNow()
+        await refreshRecords(api: api, store: store, unit: unit)
         // The server can't know what's next until every finished workout has been uploaded.
         guard !store.hasPendingWorkoutUploads else { return }
 
@@ -40,6 +48,71 @@ final class WorkoutViewModel: ObservableObject {
         } catch {
             // Offline or flaky signal: carry on with the cached plan.
             if !OfflineWorkoutStore.isTransient(error) { errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// Records/goals and per-exercise settings, cached for live hints offline. Best-effort.
+    func refreshRecords(api: WorkoutAPI, store: OfflineWorkoutStore, unit: WeightUnit) async {
+        async let overview = try? api.fetchProgressOverview(unit: unit)
+        async let plan = try? api.fetchActivePlan()
+        let (fetchedOverview, fetchedPlan) = await (overview, plan)
+        guard fetchedOverview != nil || fetchedPlan != nil else { return }
+        store.cacheProgress(overview: fetchedOverview, plan: fetchedPlan)
+    }
+
+    /// The uploaded workout's recap (PRs, milestones, next goals), and fresh records for the next one.
+    func loadRecap(sessionId: Int, api: WorkoutAPI, store: OfflineWorkoutStore, unit: WeightUnit) async {
+        if recap?.sessionId != sessionId { recap = nil }
+        recap = (try? await api.fetchSessionRecap(sessionId: sessionId, unit: unit)) ?? recap
+        await refreshRecords(api: api, store: store, unit: unit)
+    }
+
+    // MARK: Live records
+
+    private func currentWins(store: OfflineWorkoutStore, unit: WeightUnit) -> [LiveWin] {
+        guard let workout = store.activeWorkout else { return [] }
+        return LiveRecords.wins(in: workout, overview: store.progressOverview, unit: unit) {
+            $0.exerciseId ?? store.exerciseId(named: $0.exerciseName)
+        }
+    }
+
+    /// Re-sync what's been celebrated without announcing (on resume, and after undo so a PR set
+    /// that's undone and redone celebrates again).
+    func primeWins(store: OfflineWorkoutStore, unit: WeightUnit) {
+        celebratedWorkoutId = store.activeWorkout?.clientId
+        celebratedKeys = Set(currentWins(store: store, unit: unit).map(\.key))
+    }
+
+    private func announceWins(store: OfflineWorkoutStore, unit: WeightUnit) {
+        if celebratedWorkoutId != store.activeWorkout?.clientId {
+            celebratedWorkoutId = store.activeWorkout?.clientId
+            celebratedKeys = []
+        }
+        let wins = currentWins(store: store, unit: unit)
+        for win in wins where !celebratedKeys.contains(win.key) {
+            showToast(win)
+        }
+        celebratedKeys = Set(wins.map(\.key))
+    }
+
+    func showToast(_ win: LiveWin) {
+        toasts.removeAll { $0.key == win.key }
+        toasts.append(win)
+        let id = win.key
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(7))
+            self?.toasts.removeAll { $0.key == id }
+        }
+    }
+
+    func dismissToast(_ win: LiveWin) {
+        toasts.removeAll { $0.key == win.key }
+    }
+
+    func onTheLine(store: OfflineWorkoutStore, unit: WeightUnit) -> [LiveWin] {
+        guard let workout = store.activeWorkout else { return [] }
+        return LiveRecords.onTheLine(in: workout, overview: store.progressOverview, unit: unit) {
+            $0.exerciseId ?? store.exerciseId(named: $0.exerciseName)
         }
     }
 
@@ -71,7 +144,7 @@ final class WorkoutViewModel: ObservableObject {
         store.startWorkout(from: rx)
     }
 
-    func submitCurrentSet(store: OfflineWorkoutStore, mode: SetOutcome, repsOverride: Int?) {
+    func submitCurrentSet(store: OfflineWorkoutStore, unit: WeightUnit, mode: SetOutcome, repsOverride: Int?) {
         guard let workout = store.activeWorkout, let position = workout.pendingSetPosition() else { return }
         let entry = workout.entries[position.entryIndex]
         let set = entry.sets[position.setIndex]
@@ -89,22 +162,27 @@ final class WorkoutViewModel: ObservableObject {
         store.completeSet(at: position, reps: reps)
         now = Date()
         scheduleRestNotification(store: store)
+        announceWins(store: store, unit: unit)
     }
 
-    func undoLastSet(store: OfflineWorkoutStore) {
+    func undoLastSet(store: OfflineWorkoutStore, unit: WeightUnit) {
         store.undoLastSet()
         RestTimerNotifier.shared.cancel()
         now = Date()
+        primeWins(store: store, unit: unit)
     }
 
     func finishWorkout(store: OfflineWorkoutStore) {
         RestTimerNotifier.shared.cancel()
+        recap = nil
+        toasts = []
         store.finishActiveWorkout()
         infoMessage = store.isOnline ? "Workout saved · uploading…" : "Workout saved on this phone · it will upload when you're back online"
     }
 
     func discardWorkout(store: OfflineWorkoutStore) {
         RestTimerNotifier.shared.cancel()
+        toasts = []
         store.discardActiveWorkout()
         infoMessage = "Workout discarded"
     }
@@ -154,6 +232,7 @@ enum SetOutcome {
 struct WorkoutView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var store: OfflineWorkoutStore
+    @Environment(\.selectTab) private var selectTab
     @StateObject private var model = WorkoutViewModel()
     @StateObject private var heartRate = HeartRateBluetoothManager()
     @State private var showingRepsEntry = false
@@ -168,6 +247,11 @@ struct WorkoutView: View {
     @State private var optionsEntryIndex: Int?
     @State private var showingEmptyWorkoutName = false
     @State private var emptyWorkoutName = "Workout"
+
+    private struct RecapKey: Equatable {
+        let sessionId: Int?
+        let unit: WeightUnit
+    }
 
     private struct SwapTarget: Identifiable {
         let entryIndex: Int
@@ -223,12 +307,26 @@ struct WorkoutView: View {
             .background(NeonBackground())
             .toolbar(.hidden, for: .navigationBar)
             .task {
-                await model.load(api: api, store: store)
+                await model.load(api: api, store: store, unit: unit)
                 syncHeartRateAndTicker()
+                // Achievements earned before a relaunch aren't re-announced.
+                model.primeWins(store: store, unit: unit)
             }
             .onChange(of: store.activeWorkout?.clientId) {
                 syncHeartRateAndTicker()
+                model.primeWins(store: store, unit: unit)
             }
+            .task(id: RecapKey(sessionId: store.lastUpload?.sessionId, unit: unit)) {
+                guard let sessionId = store.lastUpload?.sessionId else {
+                    model.recap = nil
+                    return
+                }
+                // The upload banner now says it's done.
+                if model.infoMessage.hasPrefix("Workout saved") { model.infoMessage = "" }
+                await model.loadRecap(sessionId: sessionId, api: api, store: store, unit: unit)
+            }
+            .overlay(alignment: .top) { toastStack }
+            .sensoryFeedback(.success, trigger: model.toasts.count) { old, new in new > old }
             .neonDialog(
                 "Discard this workout?",
                 isPresented: $confirmingDiscard,
@@ -309,7 +407,7 @@ struct WorkoutView: View {
                         if repsEntryMode == .success && repsEntryIsAmrap && reps < repsEntryTarget { return }
                         if repsEntryMode == .failed && reps >= repsEntryTarget { return }
                         showingRepsEntry = false
-                        model.submitCurrentSet(store: store, mode: repsEntryMode, repsOverride: reps)
+                        model.submitCurrentSet(store: store, unit: unit, mode: repsEntryMode, repsOverride: reps)
                     }
                 )
                 .presentationDetents([.height(230)])
@@ -335,7 +433,7 @@ struct WorkoutView: View {
                     Spacer()
                     if workout.lastCompletedPosition() != nil {
                         Button {
-                            model.undoLastSet(store: store)
+                            model.undoLastSet(store: store, unit: unit)
                         } label: {
                             Text("↶ UNDO SET")
                                 .font(Neon.mono(12, relativeTo: .caption))
@@ -433,23 +531,15 @@ struct WorkoutView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Dismiss")
                 }
-                if !upload.personalRecords.isEmpty {
+                if let recap = model.recap, recap.sessionId == upload.sessionId {
+                    recapContent(recap)
+                } else if !upload.personalRecords.isEmpty {
+                    // Recap not loaded (yet, or offline): the PRs that came back with the upload.
                     Text("NEW PERSONAL RECORDS")
                         .font(Neon.head(18, .bold, relativeTo: .headline))
                         .tracking(1)
                         .foregroundStyle(Neon.white)
-                }
-                ForEach(upload.personalRecords) { pr in
-                    HStack {
-                        Text(pr.exerciseName.uppercased())
-                            .font(Neon.head(15, .semibold))
-                        Spacer()
-                        Text(prValue(pr))
-                            .font(Neon.mono(15))
-                            .foregroundStyle(Neon.pink)
-                    }
-                    .padding(.vertical, 4)
-                    .overlay(alignment: .bottom) { Rectangle().fill(Neon.pink.opacity(0.2)).frame(height: 1) }
+                    personalRecordRows(upload.personalRecords)
                 }
                 if upload.stravaStatus == .sent {
                     Text("↗ SENT TO STRAVA").font(Neon.mono(12)).foregroundStyle(Neon.cyan)
@@ -466,6 +556,99 @@ struct WorkoutView: View {
                     .clipShape(CutCornerShape())
             )
         }
+    }
+
+    private func personalRecordRows(_ records: [PersonalRecord]) -> some View {
+        ForEach(records) { pr in
+            HStack {
+                Text(pr.exerciseName.uppercased())
+                    .font(Neon.head(15, .semibold))
+                Spacer()
+                Text(prValue(pr))
+                    .font(Neon.mono(15))
+                    .foregroundStyle(Neon.pink)
+            }
+            .padding(.vertical, 4)
+            .overlay(alignment: .bottom) { Rectangle().fill(Neon.pink.opacity(0.2)).frame(height: 1) }
+        }
+    }
+
+    /// Post-workout recap: volume, wins and the next goals (web: recap card).
+    @ViewBuilder
+    private func recapContent(_ recap: SessionRecap) -> some View {
+        let wins = ProgressFormat.sorted(recap.achievements)
+        Text(wins.isEmpty ? "WORKOUT COMPLETE" : "🎉 NEW RECORDS!")
+            .font(Neon.head(20, .bold, relativeTo: .headline))
+            .tracking(1)
+            .foregroundStyle(wins.isEmpty ? Neon.white : Neon.yellow)
+        HStack(spacing: 22) {
+            recapStat("Lifted", ProgressFormat.volume(recap.totalVolumeKg, unit: unit))
+            recapStat("Sets", "\(recap.completedSets)")
+            recapStat("Reps", "\(recap.totalReps)")
+        }
+        if wins.isEmpty {
+            Text("NO NEW RECORDS THIS TIME. EVERY SESSION BANKS VOLUME TOWARD THE NEXT ONE.")
+                .font(Neon.mono(12, relativeTo: .footnote))
+                .foregroundStyle(Neon.muted)
+        } else {
+            VStack(spacing: 6) {
+                ForEach(wins) { AchievementRow($0) }
+            }
+        }
+        if !recap.nextGoals.isEmpty {
+            Kicker(text: "// NEXT UP", color: Neon.cyan).padding(.top, 2)
+            VStack(spacing: 6) {
+                ForEach(recap.nextGoals) { GoalProgressRow(goal: $0, compact: true) }
+            }
+        }
+        Button("All records & goals →") { selectTab(.progress) }
+            .buttonStyle(NeonLinkStyle(color: Neon.cyan))
+    }
+
+    private func recapStat(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Kicker(text: title)
+            Text(value.uppercased())
+                .font(Neon.head(20, .bold, relativeTo: .title3))
+                .foregroundStyle(Neon.white)
+        }
+    }
+
+    // MARK: Toasts
+
+    private var toastStack: some View {
+        VStack(spacing: 8) {
+            ForEach(model.toasts.suffix(3)) { win in
+                Button {
+                    model.dismissToast(win)
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(win.icon).font(.system(size: 24))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(win.title.uppercased())
+                                .font(Neon.head(15, .bold, relativeTo: .headline))
+                                .foregroundStyle(Neon.yellow)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(win.detail)
+                                .font(Neon.mono(12, relativeTo: .caption))
+                                .foregroundStyle(Neon.white)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(12)
+                    .background(Neon.panel, in: CutCornerShape(cut: 10))
+                    .overlay(CutCornerShape(cut: 10).strokeBorder(Neon.yellow, lineWidth: 1))
+                    .shadow(color: Neon.yellow.opacity(0.35), radius: 12)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Dismiss")
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .animation(.spring(duration: 0.35), value: model.toasts)
     }
 
     private func prValue(_ pr: PersonalRecord) -> String {
@@ -518,7 +701,8 @@ struct WorkoutView: View {
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
                         .glitch(1)
-                    setLine(reps: targetReps, isAmrap: set.isAmrap, weightKg: set.weightKg)
+                    setLine(reps: targetReps, isAmrap: set.isAmrap, weightKg: set.weightKg, perHand: entry.weightPerHand)
+                    onTheLinePanel
                     HStack(spacing: 14) {
                         Button("Change weight") {
                             weightEntry = WeightEntry(
@@ -596,11 +780,33 @@ struct WorkoutView: View {
         .padding(.top, 4)
     }
 
-    private func setLine(reps: Int, isAmrap: Bool, weightKg: Double) -> some View {
+    /// What this set would earn if logged as prescribed: a new heaviest lift and/or goals.
+    @ViewBuilder
+    private var onTheLinePanel: some View {
+        let lines = model.onTheLine(store: store, unit: unit)
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Kicker(text: "ON THE LINE", color: Neon.yellow)
+                ForEach(lines) { win in
+                    Text("\(win.icon) \(win.title.uppercased())")
+                        .font(Neon.mono(13, relativeTo: .footnote))
+                        .foregroundStyle(Neon.yellow)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Neon.yellow.opacity(0.08))
+                        .overlay(Rectangle().strokeBorder(Neon.yellow.opacity(0.5), lineWidth: 1))
+                }
+            }
+            .padding(.top, 2)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func setLine(reps: Int, isAmrap: Bool, weightKg: Double, perHand: Bool = false) -> some View {
         let repsText = Text(verbatim: "\(reps)\(isAmrap ? "+" : "")").foregroundStyle(Neon.white).font(Neon.mono(20, relativeTo: .title3))
         let at = Text(verbatim: "@").foregroundStyle(Neon.pink)
         let weight = Text(verbatim: WeightMath.displayWeightFromKg(weightKg, unit: unit)).foregroundStyle(Neon.white).font(Neon.mono(20, relativeTo: .title3))
-        return Text("\(repsText) REPS \(at) \(weight) \(unit.label.uppercased())")
+        return Text("\(repsText) REPS \(at) \(weight) \(unit.label.uppercased())\(perHand ? " PER HAND" : "")")
             .font(Neon.mono(17, relativeTo: .body))
             .foregroundStyle(Neon.muted)
     }
@@ -662,7 +868,7 @@ struct WorkoutView: View {
     private func entryStatusText(_ entry: LocalEntry) -> String {
         let done = entry.sets.filter(\.completed).count
         let weight = WeightMath.displayWeightFromKg(entry.sets.first(where: \.isOpen)?.weightKg ?? entry.plannedWeightKg, unit: unit)
-        var text = "\(done)/\(entry.sets.count) · \(entry.plannedReps) @ \(weight) \(unit.label.uppercased())"
+        var text = "\(done)/\(entry.sets.count) · \(entry.plannedReps) @ \(weight) \(unit.label.uppercased())\(entry.weightPerHand ? " PER HAND" : "")"
         if entry.isSkipped { text += " · SKIPPED" }
         if entry.isAdded { text += " · ADDED" }
         return text
@@ -713,7 +919,7 @@ struct WorkoutView: View {
                                     .foregroundStyle(Neon.white)
                                     .lineLimit(1)
                                 Spacer()
-                                Text("\(Text(verbatim: "\(entry.plannedSets)×\(entry.plannedReps)").foregroundStyle(Neon.white)) @ \(WeightMath.displayWeightFromKg(entry.plannedWeightKg, unit: unit))")
+                                Text("\(Text(verbatim: "\(entry.plannedSets)×\(entry.plannedReps)").foregroundStyle(Neon.white)) @ \(WeightMath.displayWeightFromKg(entry.plannedWeightKg, unit: unit))\(store.exerciseTraits[entry.exerciseId]?.weightPerHand == true ? " /HAND" : "")")
                                     .font(Neon.mono(13, relativeTo: .footnote))
                                     .foregroundStyle(Neon.muted)
                                 if let tier = entry.tier {
@@ -744,6 +950,8 @@ struct WorkoutView: View {
                     .neonPanel()
             }
 
+            goalsInPlay
+
             Button("▶ Jack in") {
                 Task { await model.startWorkout(api: api, store: store) }
             }
@@ -756,6 +964,25 @@ struct WorkoutView: View {
                 showingEmptyWorkoutName = true
             }
             .buttonStyle(NeonButtonStyle(kind: .ghost, height: 46, fontSize: 14))
+        }
+    }
+
+    /// Unfinished goals for the next workout's exercises (hidden while a recap is showing).
+    @ViewBuilder
+    private var goalsInPlay: some View {
+        if let rx = store.cachedPrescription, let overview = store.progressOverview, model.recap == nil {
+            let goals = ProgressFormat.upcomingGoals(overview.goals, exerciseIds: Set(rx.entries.map(\.exerciseId)))
+            if !goals.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Kicker(text: "// GOALS IN PLAY TODAY", color: Neon.cyan)
+                        Spacer()
+                        Button("All goals →") { selectTab(.progress) }
+                            .buttonStyle(NeonLinkStyle(color: Neon.cyan))
+                    }
+                    ForEach(goals) { GoalProgressRow(goal: $0, compact: true) }
+                }
+            }
         }
     }
 
@@ -818,6 +1045,9 @@ struct WorkoutView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(Color.black)
+        // Same VHS scanlines + rolling tracking band as the rest clock.
+        .overlay(VHSScanlines(tint: Neon.pink))
+        .clipped()
         .overlay(alignment: .leading) { Rectangle().fill(Neon.pink).frame(width: 3) }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -882,7 +1112,7 @@ struct WorkoutView: View {
                     repsEntryValue = "\(targetReps)"
                     showingRepsEntry = true
                 } else {
-                    model.submitCurrentSet(store: store, mode: .success, repsOverride: nil)
+                    model.submitCurrentSet(store: store, unit: unit, mode: .success, repsOverride: nil)
                 }
             }
             .buttonStyle(NeonButtonStyle(kind: .primary))

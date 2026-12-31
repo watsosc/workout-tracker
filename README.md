@@ -56,7 +56,7 @@ A **cost-first, single-user workout tracker** built for fast iteration and near-
 - Total volume chart (overall + per day of current plan)
 - History with per-workout and per-exercise summaries
 
-### Records & goals (`/progress`)
+### Records & goals (`/progress` on web, Progress tab on iOS)
 - **Personal records** per exercise: heaviest lift, estimated 1RM, best 1/3/5/8/10-rep weights, most volume in a workout
 - **Workout records**: most weight lifted in a single workout (all sets × reps) and lifetime total
 - **Auto goals** (always pointing at the next rung):

@@ -82,11 +82,12 @@ struct WorkoutTrackerIOSApp: App {
 }
 
 enum AppTab: String, CaseIterable, Hashable {
-    case workout, analytics, history, settings
+    case workout, progress, analytics, history, settings
 
     var title: String {
         switch self {
         case .workout: return "WORKOUT"
+        case .progress: return "PROGRESS"
         case .analytics: return "ANALYTICS"
         case .history: return "HISTORY"
         case .settings: return "SETTINGS"
@@ -96,6 +97,7 @@ enum AppTab: String, CaseIterable, Hashable {
     var symbol: String {
         switch self {
         case .workout: return "figure.strengthtraining.traditional"
+        case .progress: return "trophy"
         case .analytics: return "chart.xyaxis.line"
         case .history: return "clock.arrow.circlepath"
         case .settings: return "gearshape"
@@ -113,10 +115,29 @@ private struct RootTabView: View {
         // system bar is hidden in favour of the themed one.
         TabView(selection: $selection) {
             WorkoutView().neonTabChrome(selection: $selection).tag(AppTab.workout)
+            RecordsView().neonTabChrome(selection: $selection).tag(AppTab.progress)
             AnalyticsView().neonTabChrome(selection: $selection).tag(AppTab.analytics)
             HistoryView().neonTabChrome(selection: $selection).tag(AppTab.history)
             SettingsView().neonTabChrome(selection: $selection).tag(AppTab.settings)
         }
+        .environment(\.selectTab, SelectTabAction { selection = $0 })
+    }
+}
+
+/// Lets a screen jump to another tab (e.g. the workout recap's "All records & goals").
+struct SelectTabAction {
+    let action: (AppTab) -> Void
+    func callAsFunction(_ tab: AppTab) { action(tab) }
+}
+
+private struct SelectTabKey: EnvironmentKey {
+    static let defaultValue = SelectTabAction { _ in }
+}
+
+extension EnvironmentValues {
+    var selectTab: SelectTabAction {
+        get { self[SelectTabKey.self] }
+        set { self[SelectTabKey.self] = newValue }
     }
 }
 
@@ -151,7 +172,7 @@ private struct NeonTabBar: View {
                             .font(.system(size: 19, weight: .semibold))
                         Text(tab.title)
                             .font(Neon.mono(10, relativeTo: .caption2))
-                            .tracking(1.4)
+                            .tracking(1)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                     }

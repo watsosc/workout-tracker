@@ -68,49 +68,52 @@ private struct NeonDialogModifier<Item>: ViewModifier {
     let placeholder: String
     let buttons: (Item) -> [NeonDialogButton]
 
-    @State private var shown: Item?
-    @State private var coverPresented = false
+    /// What the cover is showing. Presenting with `fullScreenCover(item:)` hands the value straight
+    /// to the content; with `isPresented:` plus a separate state the content could render before it
+    /// saw the value, leaving an empty opaque cover (a black, unresponsive screen).
+    @State private var presented: Presented?
     @State private var pendingAction: (() -> Void)?
+
+    struct Presented: Identifiable {
+        let id = UUID()
+        let item: Item
+    }
 
     func body(content: Content) -> some View {
         content
             .onChange(of: item != nil, initial: true) { _, isSet in
                 if isSet, let item {
-                    shown = item
-                    setCover(true)
-                } else if !isSet, coverPresented {
-                    setCover(false)
+                    setPresented(Presented(item: item))
+                } else if !isSet, presented != nil {
+                    setPresented(nil)
                 }
             }
-            .fullScreenCover(isPresented: $coverPresented, onDismiss: {
+            .fullScreenCover(item: $presented, onDismiss: {
                 let action = pendingAction
                 pendingAction = nil
-                shown = nil
                 if item != nil { item = nil }
                 action?()
-            }) {
-                if let shown {
-                    NeonDialogView(
-                        kicker: kicker,
-                        title: title(shown),
-                        message: message?(shown),
-                        text: text,
-                        placeholder: placeholder,
-                        buttons: buttons(shown)
-                    ) { chosen in
-                        pendingAction = chosen?.action
-                        setCover(false)
-                    }
-                    .presentationBackground(.clear)
+            }) { shown in
+                NeonDialogView(
+                    kicker: kicker,
+                    title: title(shown.item),
+                    message: message?(shown.item),
+                    text: text,
+                    placeholder: placeholder,
+                    buttons: buttons(shown.item)
+                ) { chosen in
+                    pendingAction = chosen?.action
+                    setPresented(nil)
                 }
+                .presentationBackground(.clear)
             }
     }
 
     /// The cover itself appears/disappears instantly; NeonDialogView animates its own fade.
-    private func setCover(_ value: Bool) {
+    private func setPresented(_ value: Presented?) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { coverPresented = value }
+        withTransaction(transaction) { presented = value }
     }
 }
 

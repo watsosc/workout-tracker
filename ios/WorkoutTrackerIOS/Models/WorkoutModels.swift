@@ -43,6 +43,14 @@ struct ActivePlanExercise: Codable, Identifiable {
     let progressionValue: Double
     let trainingMaxRatio: Double
     let amrapLastSet: Bool
+    /// Effective equipment (override or auto-detected), e.g. "BARBELL".
+    let equipment: String?
+    let equipmentAuto: String?
+    let equipmentOverride: String?
+    /// Dumbbell/kettlebell weight logged per hand: volume counts both implements.
+    let weightPerHand: Bool?
+    let weightPerHandAuto: Bool?
+    let weightPerHandOverride: Bool?
 }
 
 struct ActivePlanWorkout: Codable, Identifiable {
@@ -106,6 +114,8 @@ struct SessionEntry: Codable, Identifiable {
     let progressionProtocol: ProtocolType
     let tier: String?
     let expectedRestSeconds: Int
+    /// Weight is per hand (two dumbbells/kettlebells); nil from servers that predate it.
+    let weightPerHand: Bool?
     let sets: [SessionSet]
 }
 
@@ -198,6 +208,9 @@ struct WorkoutHistoryExercise: Codable, Identifiable {
     let completedSets: Int
     let totalReps: Int
     let topWeightKg: Double
+    /// Top weight is per hand; volume already counts both implements.
+    let weightPerHand: Bool?
+    let volumeKg: Double?
 
     var id: Int { exerciseId }
 }
@@ -221,6 +234,8 @@ struct WorkoutHistoryItem: Codable, Identifiable {
     let stravaActivityUrl: String?
     let exercises: [WorkoutHistoryExercise]
     let personalRecords: [PersonalRecord]
+    /// PRs, milestones and goals earned in this workout.
+    let achievements: [Achievement]?
 
     var id: Int { sessionId }
 }
@@ -282,4 +297,163 @@ struct KnownExercise: Codable, Hashable {
     let stravaName: String?
     /// The Strava name when the exercise has its own (custom) name, else nil.
     let stravaLabel: String?
+}
+
+// MARK: - Records, milestones and goals
+
+/// Exercise equipment (server `GQLEquipmentType`).
+enum Equipment: String, CaseIterable, Identifiable {
+    case barbell = "BARBELL"
+    case dumbbell = "DUMBBELL"
+    case machine = "MACHINE"
+    case cable = "CABLE"
+    case kettlebell = "KETTLEBELL"
+    case bodyweight = "BODYWEIGHT"
+    case band = "BAND"
+    case other = "OTHER"
+
+    var id: String { rawValue }
+    var label: String { rawValue.prefix(1) + rawValue.dropFirst().lowercased() }
+
+    static func label(_ raw: String?) -> String {
+        raw.flatMap(Equipment.init(rawValue:))?.label ?? "Other"
+    }
+
+    /// Paired implements, where logged weight can be per hand (volume counts both).
+    static func supportsWeightPerHand(_ raw: String?) -> Bool {
+        raw == Equipment.dumbbell.rawValue || raw == Equipment.kettlebell.rawValue
+    }
+}
+
+/// A PR, milestone or completed goal earned in a workout.
+struct Achievement: Codable, Hashable, Identifiable {
+    let key: String
+    /// PR_WEIGHT | PR_E1RM | PR_EXERCISE_VOLUME | PR_WORKOUT_VOLUME | MILESTONE_ROUND |
+    /// MILESTONE_PLATE | MILESTONE_LIFETIME_VOLUME | GOAL_COMPLETED
+    let kind: String
+    let sessionId: Int
+    let achievedAt: String
+    let title: String
+    let detail: String
+    let exerciseId: Int?
+    let exerciseName: String?
+    let valueKg: Double?
+    let previousValueKg: Double?
+    let reps: Int?
+    let goalKey: String?
+
+    var id: String { "\(sessionId):\(key)" }
+}
+
+enum GoalKind: String, Codable, CaseIterable, Identifiable {
+    case liftWeight = "LIFT_WEIGHT"
+    case workoutVolume = "WORKOUT_VOLUME"
+    case lifetimeVolume = "LIFETIME_VOLUME"
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .liftWeight: return "Lift a weight"
+        case .workoutVolume: return "Workout volume"
+        case .lifetimeVolume: return "Lifetime volume"
+        }
+    }
+}
+
+struct Goal: Codable, Hashable, Identifiable {
+    let key: String
+    /// AUTO | CUSTOM
+    let source: String
+    let kind: GoalKind
+    /// ROUND_NUMBER | PLATE | WORKOUT_VOLUME | LIFETIME_VOLUME | CUSTOM
+    let category: String
+    let title: String
+    let unit: String
+    let targetValue: Double
+    let targetKg: Double
+    let targetReps: Int
+    let currentValue: Double
+    let progress: Double
+    let achieved: Bool
+    let achievedAt: String?
+    let achievedSessionId: Int?
+    let exerciseId: Int?
+    let exerciseName: String?
+    let customGoalId: Int?
+    let note: String?
+    let createdAt: String?
+
+    var id: String { key }
+    var isCustom: Bool { source == "CUSTOM" }
+}
+
+struct LiftRecord: Codable, Hashable {
+    let valueKg: Double
+    let weightKg: Double
+    let reps: Int
+    let sessionId: Int
+    let achievedAt: String
+}
+
+struct RepMax: Codable, Hashable {
+    let reps: Int
+    let weightKg: Double
+}
+
+struct ExerciseRecord: Codable, Hashable, Identifiable {
+    let exerciseId: Int
+    let exerciseName: String
+    let equipment: String
+    let equipmentAuto: String
+    let equipmentOverride: String?
+    let isBarbell: Bool
+    let weightPerHand: Bool
+    let weightPerHandAuto: Bool
+    let weightPerHandOverride: Bool?
+    let heaviest: LiftRecord?
+    let bestEstimated1rm: LiftRecord?
+    let bestWorkoutVolume: LiftRecord?
+    let repMaxes: [RepMax]
+    let totalSets: Int
+    let totalReps: Int
+    let totalVolumeKg: Double
+    let workoutCount: Int
+    let firstAt: String?
+    let lastAt: String?
+
+    var id: Int { exerciseId }
+}
+
+struct ProgressStats: Codable, Hashable {
+    let totalWorkouts: Int
+    let totalSets: Int
+    let totalReps: Int
+    let lifetimeVolumeKg: Double
+    let bestWorkoutVolumeKg: Double?
+    let bestWorkoutSessionId: Int?
+    let bestWorkoutAt: String?
+    let bestWorkoutName: String?
+    let achievementsLast30Days: Int
+}
+
+/// Records, goals and recent wins, all derived on the server from logged sets.
+struct ProgressOverview: Codable, Hashable {
+    let unit: String
+    let stats: ProgressStats
+    let exerciseRecords: [ExerciseRecord]
+    let goals: [Goal]
+    let recentAchievements: [Achievement]
+}
+
+/// What one workout earned, plus the goals to chase next.
+struct SessionRecap: Codable, Hashable {
+    let sessionId: Int
+    let status: String
+    let finishedAt: String?
+    let workoutName: String
+    let totalVolumeKg: Double
+    let completedSets: Int
+    let totalReps: Int
+    let achievements: [Achievement]
+    let nextGoals: [Goal]
 }

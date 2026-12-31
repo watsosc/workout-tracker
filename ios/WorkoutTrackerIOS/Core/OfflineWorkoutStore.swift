@@ -63,6 +63,8 @@ struct LocalEntry: Codable, Identifiable, Hashable {
     var tier: String?
     var equipmentType: String?
     var expectedRestSeconds: Int
+    /// Weight is per hand (two dumbbells/kettlebells), so volume counts it twice.
+    var weightPerHand = false
     var sets: [LocalSet]
 
     var id: UUID { localId }
@@ -72,7 +74,7 @@ struct LocalEntry: Codable, Identifiable, Hashable {
 
     init(planWorkoutExerciseId: Int?, exerciseId: Int?, exerciseName: String, plannedSets: Int, plannedReps: Int,
          plannedWeightKg: Double, progressionProtocol: ProtocolType, tier: String?, equipmentType: String?,
-         expectedRestSeconds: Int, sets: [LocalSet]) {
+         expectedRestSeconds: Int, weightPerHand: Bool = false, sets: [LocalSet]) {
         self.planWorkoutExerciseId = planWorkoutExerciseId
         self.exerciseId = exerciseId
         self.exerciseName = exerciseName
@@ -83,6 +85,7 @@ struct LocalEntry: Codable, Identifiable, Hashable {
         self.tier = tier
         self.equipmentType = equipmentType
         self.expectedRestSeconds = expectedRestSeconds
+        self.weightPerHand = weightPerHand
         self.sets = sets
     }
 
@@ -99,7 +102,13 @@ struct LocalEntry: Codable, Identifiable, Hashable {
         tier = try c.decodeIfPresent(String.self, forKey: .tier)
         equipmentType = try c.decodeIfPresent(String.self, forKey: .equipmentType)
         expectedRestSeconds = try c.decode(Int.self, forKey: .expectedRestSeconds)
+        weightPerHand = try c.decodeIfPresent(Bool.self, forKey: .weightPerHand) ?? false
         sets = try c.decode([LocalSet].self, forKey: .sets)
+    }
+
+    /// Weight × reps of completed sets, counting both implements when the weight is per hand.
+    var completedVolumeKg: Double {
+        sets.filter(\.completed).reduce(0) { $0 + $1.weightKg * Double($1.repsCompleted ?? 0) } * (weightPerHand ? 2 : 1)
     }
 
     /// Rest target, never shorter than the protocol's usual rest.
@@ -174,7 +183,8 @@ struct LocalWorkout: Codable, Identifiable, Hashable {
 }
 
 extension LocalWorkout {
-    init(prescription rx: WorkoutPrescription, now: Date = Date()) {
+    /// `traits` supplies per-exercise settings the prescription doesn't carry (weight per hand).
+    init(prescription rx: WorkoutPrescription, now: Date = Date(), traits: (Int) -> ExerciseTraits? = { _ in nil }) {
         self.init(
             clientId: UUID().uuidString,
             serverSessionId: nil,
@@ -194,6 +204,7 @@ extension LocalWorkout {
                     tier: e.tier,
                     equipmentType: e.equipmentType,
                     expectedRestSeconds: e.expectedRestSeconds,
+                    weightPerHand: traits(e.exerciseId)?.weightPerHand ?? false,
                     sets: e.sets.map {
                         LocalSet(setIndex: $0.setIndex, targetReps: $0.targetReps, isAmrap: $0.isAmrap, weightKg: $0.weightKg)
                     }
@@ -224,6 +235,7 @@ extension LocalWorkout {
                     tier: e.tier,
                     equipmentType: e.equipmentType,
                     expectedRestSeconds: e.expectedRestSeconds,
+                    weightPerHand: e.weightPerHand ?? false,
                     sets: e.sets.map { set in
                         LocalSet(
                             setIndex: set.setIndex,
@@ -334,6 +346,8 @@ struct OutboxItem: Codable, Identifiable, Hashable {
 }
 
 struct UploadSummary: Hashable {
+    /// Server id of the uploaded workout (for its recap).
+    var sessionId: Int? = nil
     let workoutName: String
     let personalRecords: [PersonalRecord]
     let stravaStatus: WorkoutExportStatus?
@@ -352,6 +366,16 @@ private struct PersistedState: Codable {
     /// Existing exercises and Strava's exercise list, for picking exercises offline.
     var knownExercises: [KnownExercise]?
     var exerciseCatalog: [CatalogExercise]?
+    /// Records and goals as of the last sync, for live PR hints offline.
+    var progressOverview: ProgressOverview?
+    /// Equipment / weight-per-hand per exercise id (from the active plan and records).
+    var exerciseTraits: [Int: ExerciseTraits]?
+}
+
+/// Per-exercise settings the server works out (effective equipment, weight logged per hand).
+struct ExerciseTraits: Codable, Hashable {
+    var equipment: String?
+    var weightPerHand: Bool
 }
 
 // MARK: - Store
@@ -368,6 +392,8 @@ final class OfflineWorkoutStore: ObservableObject {
     @Published private(set) var noActivePlan = false
     @Published private(set) var knownExercises: [KnownExercise] = []
     @Published private(set) var exerciseCatalog: [CatalogExercise] = []
+    @Published private(set) var progressOverview: ProgressOverview?
+    @Published private(set) var exerciseTraits: [Int: ExerciseTraits] = [:]
     @Published private(set) var isOnline = true
     @Published private(set) var isSyncing = false
     @Published var lastUpload: UploadSummary?
@@ -416,8 +442,39 @@ final class OfflineWorkoutStore: ObservableObject {
 
     func startWorkout(from rx: WorkoutPrescription) {
         guard activeWorkout == nil else { return }
-        activeWorkout = LocalWorkout(prescription: rx)
+        let traits = exerciseTraits
+        activeWorkout = LocalWorkout(prescription: rx, traits: { traits[$0] })
         save()
+    }
+
+    // MARK: Records cache
+
+    /// Cache records/goals (for live PR hints offline) and per-exercise traits. The active plan's
+    /// settings win over the records' (they're the same server values, but the plan covers
+    /// exercises with no history yet).
+    func cacheProgress(overview: ProgressOverview?, plan: ActivePlan?) {
+        if let overview { progressOverview = overview }
+        var traits = exerciseTraits
+        for record in overview?.exerciseRecords ?? [] {
+            traits[record.exerciseId] = ExerciseTraits(equipment: record.equipment, weightPerHand: record.weightPerHand)
+        }
+        for exercise in plan?.workouts.flatMap(\.exercises) ?? [] {
+            guard let perHand = exercise.weightPerHand else { continue }
+            traits[exercise.exerciseId] = ExerciseTraits(equipment: exercise.equipment, weightPerHand: perHand)
+        }
+        exerciseTraits = traits
+        save()
+    }
+
+    /// Server exercise id for a name (exercises added or swapped in mid-workout carry only a name).
+    func exerciseId(named name: String) -> Int? {
+        let key = name.trimmingCharacters(in: .whitespaces).lowercased()
+        if let known = knownExercises.first(where: { $0.id > 0 && $0.name.lowercased() == key }) { return known.id }
+        return progressOverview?.exerciseRecords.first { $0.exerciseName.lowercased() == key }?.exerciseId
+    }
+
+    func traits(named name: String) -> ExerciseTraits? {
+        exerciseId(named: name).flatMap { exerciseTraits[$0] }
     }
 
     func resumeServerWorkout(_ session: WorkoutSession, planName: String) {
@@ -506,6 +563,7 @@ final class OfflineWorkoutStore: ObservableObject {
     func addExercise(name: String, sets: Int, reps: Int, weightKg: Double) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, sets > 0, reps > 0 else { return }
+        let traits = traits(named: trimmed)
         mutateWorkout { workout in
             workout.entries.append(LocalEntry(
                 planWorkoutExerciseId: nil,
@@ -516,8 +574,9 @@ final class OfflineWorkoutStore: ObservableObject {
                 plannedWeightKg: max(0, weightKg),
                 progressionProtocol: .basic,
                 tier: nil,
-                equipmentType: nil,
+                equipmentType: traits?.equipment,
                 expectedRestSeconds: 90,
+                weightPerHand: traits?.weightPerHand ?? false,
                 sets: (1...sets).map { LocalSet(setIndex: $0, targetReps: reps, isAmrap: false, weightKg: max(0, weightKg)) }
             ))
         }
@@ -527,10 +586,12 @@ final class OfflineWorkoutStore: ObservableObject {
     func swapExercise(entryIndex: Int, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let traits = traits(named: trimmed)
         mutateWorkout { workout in
             workout.entries[entryIndex].exerciseName = trimmed
             workout.entries[entryIndex].exerciseId = nil
-            workout.entries[entryIndex].equipmentType = nil
+            workout.entries[entryIndex].equipmentType = traits?.equipment
+            workout.entries[entryIndex].weightPerHand = traits?.weightPerHand ?? false
             workout.entries[entryIndex].tier = nil
         }
     }
@@ -624,6 +685,7 @@ final class OfflineWorkoutStore: ObservableObject {
                 case .logWorkout(let workout):
                     let session = try await api.logWorkout(workout)
                     lastUpload = UploadSummary(
+                        sessionId: session.id,
                         workoutName: workout.workoutName,
                         personalRecords: session.personalRecords ?? [],
                         stravaStatus: session.stravaExportStatus,
@@ -680,6 +742,8 @@ final class OfflineWorkoutStore: ObservableObject {
                 KnownExercise(id: 0, name: $0, stravaExerciseType: nil, stravaName: nil, stravaLabel: nil)
             }
         exerciseCatalog = state.exerciseCatalog ?? []
+        progressOverview = state.progressOverview
+        exerciseTraits = state.exerciseTraits ?? [:]
     }
 
     func save() {
@@ -692,7 +756,9 @@ final class OfflineWorkoutStore: ObservableObject {
             noActivePlan: noActivePlan,
             exerciseNames: nil,
             knownExercises: knownExercises,
-            exerciseCatalog: exerciseCatalog
+            exerciseCatalog: exerciseCatalog,
+            progressOverview: progressOverview,
+            exerciseTraits: exerciseTraits
         )
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

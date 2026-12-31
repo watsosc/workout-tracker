@@ -48,6 +48,10 @@
 		A00100010001000100010062 /* ChakraPetch-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010052 /* ChakraPetch-Bold.ttf */; };
 		A00100010001000100010063 /* ShareTechMono-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010053 /* ShareTechMono-Regular.ttf */; };
 		A00100010001000100010070 /* NeonDialog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010070 /* NeonDialog.swift */; };
+		A00100010001000100010090 /* LiveRecords.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010090 /* LiveRecords.swift */; };
+		A00100010001000100010091 /* GoalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010091 /* GoalViews.swift */; };
+		A00100010001000100010092 /* RecordsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010092 /* RecordsView.swift */; };
+		A00100010001000100010093 /* LiveRecordsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010093 /* LiveRecordsTests.swift */; };
 		A00100010001000100010080 /* ExerciseSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010080 /* ExerciseSearch.swift */; };
 		A00100010001000100010081 /* ExerciseSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00200010001000100010081 /* ExerciseSearchTests.swift */; };
 /* End PBXBuildFile section */
@@ -123,6 +127,10 @@
 		A00200010001000100010052 /* ChakraPetch-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ChakraPetch-Bold.ttf"; sourceTree = "<group>"; };
 		A00200010001000100010053 /* ShareTechMono-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "ShareTechMono-Regular.ttf"; sourceTree = "<group>"; };
 		A00200010001000100010070 /* NeonDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeonDialog.swift; sourceTree = "<group>"; };
+		A00200010001000100010090 /* LiveRecords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveRecords.swift; sourceTree = "<group>"; };
+		A00200010001000100010091 /* GoalViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoalViews.swift; sourceTree = "<group>"; };
+		A00200010001000100010092 /* RecordsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordsView.swift; sourceTree = "<group>"; };
+		A00200010001000100010093 /* LiveRecordsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveRecordsTests.swift; sourceTree = "<group>"; };
 		A00200010001000100010080 /* ExerciseSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseSearch.swift; sourceTree = "<group>"; };
 		A00200010001000100010081 /* ExerciseSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseSearchTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -215,6 +223,7 @@
 			isa = PBXGroup;
 			children = (
 				A00400010001000100010008 /* Workout */,
+				A00400010001000100010010 /* Progress */,
 				A00400010001000100010009 /* Analytics */,
 				A0040001000100010001000A /* History */,
 				A0040001000100010001000B /* Settings */,
@@ -229,6 +238,8 @@
 				A00200010001000100010018 /* Theme.swift */,
 				A00200010001000100010070 /* NeonDialog.swift */,
 				A00200010001000100010080 /* ExerciseSearch.swift */,
+				A00200010001000100010090 /* LiveRecords.swift */,
+				A00200010001000100010091 /* GoalViews.swift */,
 				A00200010001000100010016 /* WorkoutActivityAttributes.swift */,
 				A00200010001000100010014 /* BarbellMath.swift */,
 				A00200010001000100010007 /* Formatters.swift */,
@@ -242,6 +253,14 @@
 				A00200010001000100010008 /* WorkoutView.swift */,
 			);
 			path = Workout;
+			sourceTree = "<group>";
+		};
+		A00400010001000100010010 /* Progress */ = {
+			isa = PBXGroup;
+			children = (
+				A00200010001000100010092 /* RecordsView.swift */,
+			);
+			path = Progress;
 			sourceTree = "<group>";
 		};
 		A00400010001000100010009 /* Analytics */ = {
@@ -285,6 +304,7 @@
 				A00200010001000100010022 /* BarbellMathTests.swift */,
 				A00200010001000100010023 /* LocalWorkoutTests.swift */,
 				A00200010001000100010081 /* ExerciseSearchTests.swift */,
+				A00200010001000100010093 /* LiveRecordsTests.swift */,
 				A00200010001000100010024 /* OfflineWorkoutStoreTests.swift */,
 				A00200010001000100010025 /* LiveActivityTests.swift */,
 			);
@@ -466,6 +486,9 @@
 				A00100010001000100010010 /* PlansView.swift in Sources */,
 				A00100010001000100010070 /* NeonDialog.swift in Sources */,
 				A00100010001000100010080 /* ExerciseSearch.swift in Sources */,
+				A00100010001000100010090 /* LiveRecords.swift in Sources */,
+				A00100010001000100010091 /* GoalViews.swift in Sources */,
+				A00100010001000100010092 /* RecordsView.swift in Sources */,
 				A00100010001000100010014 /* BarbellMath.swift in Sources */,
 				A00100010001000100010013 /* RestTimerNotifier.swift in Sources */,
 				A00100010001000100010012 /* OfflineWorkoutStore.swift in Sources */,
@@ -483,6 +506,7 @@
 				A00100010001000100010022 /* BarbellMathTests.swift in Sources */,
 				A00100010001000100010023 /* LocalWorkoutTests.swift in Sources */,
 				A00100010001000100010081 /* ExerciseSearchTests.swift in Sources */,
+				A00100010001000100010093 /* LiveRecordsTests.swift in Sources */,
 				A00100010001000100010024 /* OfflineWorkoutStoreTests.swift in Sources */,
 				A00100010001000100010025 /* LiveActivityTests.swift in Sources */,
 			);

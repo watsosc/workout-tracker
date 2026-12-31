@@ -10,13 +10,13 @@ final class HistoryViewModel: ObservableObject {
     @Published var heartRateBySession: [Int: [HeartRateSample]] = [:]
     @Published var stravaConnection: StravaConnection?
 
-    func load(using api: WorkoutAPI) async {
+    func load(using api: WorkoutAPI, unit: WeightUnit) async {
         loading = true
         errorMessage = ""
         infoMessage = ""
 
         do {
-            async let items = api.fetchWorkoutHistory(limit: 120)
+            async let items = api.fetchWorkoutHistory(limit: 120, unit: unit)
             async let strava = api.fetchStravaConnection()
             history = try await items
             stravaConnection = try await strava
@@ -32,17 +32,17 @@ final class HistoryViewModel: ObservableObject {
         loading = false
     }
 
-    func delete(item: WorkoutHistoryItem, api: WorkoutAPI) async {
+    func delete(item: WorkoutHistoryItem, api: WorkoutAPI, unit: WeightUnit) async {
         errorMessage = ""
         do {
             infoMessage = try await api.deleteWorkout(sessionId: item.sessionId).message
-            await load(using: api)
+            await load(using: api, unit: unit)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    func sendToStrava(item: WorkoutHistoryItem, api: WorkoutAPI) async {
+    func sendToStrava(item: WorkoutHistoryItem, api: WorkoutAPI, unit: WeightUnit) async {
         loading = true
         errorMessage = ""
         infoMessage = ""
@@ -50,7 +50,7 @@ final class HistoryViewModel: ObservableObject {
             let result = try await api.sendWorkoutToStrava(sessionId: item.sessionId)
             if result.ok {
                 infoMessage = result.activityUrl.map { "Sent to Strava: \($0)" } ?? result.message
-                await load(using: api)
+                await load(using: api, unit: unit)
             } else {
                 errorMessage = result.message
             }
@@ -132,8 +132,12 @@ struct HistoryView: View {
             .neonTabBarClearance()
             .background(NeonBackground())
             .toolbar(.hidden, for: .navigationBar)
-            .task { await model.load(using: api) }
-            .refreshable { await model.load(using: api) }
+            .task { await model.load(using: api, unit: unit) }
+            .refreshable { await model.load(using: api, unit: unit) }
+            // Achievement titles include the unit.
+            .onChange(of: settings.weightUnit) {
+                Task { await model.load(using: api, unit: unit) }
+            }
             .sheet(item: Binding(
                 get: { editingSessionId.map(EditTarget.init) },
                 set: { editingSessionId = $0?.id }
@@ -141,7 +145,7 @@ struct HistoryView: View {
                 EditWorkoutSheet(sessionId: target.id, unit: settings.weightUnit, api: api) { message in
                     editingSessionId = nil
                     model.infoMessage = message
-                    Task { await model.load(using: api) }
+                    Task { await model.load(using: api, unit: unit) }
                 }
                 .neonSheet()
             }
@@ -152,14 +156,14 @@ struct HistoryView: View {
                 buttons: { item in
                     [
                         NeonDialogButton(title: "Delete \(item.planWorkoutName)", kind: .danger) {
-                            Task { await model.delete(item: item, api: api) }
+                            Task { await model.delete(item: item, api: api, unit: unit) }
                         },
                         .cancel()
                     ]
                 }
             )
             .onChange(of: store.outbox.count) {
-                Task { await model.load(using: api) }
+                Task { await model.load(using: api, unit: unit) }
             }
         }
     }
@@ -180,9 +184,19 @@ struct HistoryView: View {
                         .foregroundStyle(Neon.muted)
                 }
                 Spacer()
-                if !item.personalRecords.isEmpty {
+                if !wins(item).isEmpty {
+                    NeonTag(text: "🏆 \(wins(item).count) \(wins(item).count == 1 ? "WIN" : "WINS")", style: .pink)
+                } else if !item.personalRecords.isEmpty {
                     NeonTag(text: "🏆 \(Set(item.personalRecords.map(\.exerciseName)).count) PR", style: .pink)
                 }
+            }
+
+            if !wins(item).isEmpty {
+                VStack(spacing: 4) {
+                    ForEach(wins(item)) { AchievementRow($0, compact: true) }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Records set in this workout")
             }
 
             if item.heartRateSampleCount > 1,
@@ -212,16 +226,23 @@ struct HistoryView: View {
                             .foregroundStyle(Neon.white)
                         if isPR { Text("🏆").font(.caption) }
                         Spacer()
-                        Text("\(exercise.completedSets) × \(exercise.totalReps) · \(WeightMath.displayWeightFromKg(exercise.topWeightKg, unit: unit))")
-                            .font(Neon.mono(13, relativeTo: .footnote))
-                            .foregroundStyle(isPR ? Neon.pink : Neon.muted)
+                        VStack(alignment: .trailing, spacing: 1) {
+                            Text("\(exercise.completedSets) × \(exercise.totalReps) · \(WeightMath.displayWeightFromKg(exercise.topWeightKg, unit: unit))\(exercise.weightPerHand == true ? " /HAND" : "")")
+                                .font(Neon.mono(13, relativeTo: .footnote))
+                                .foregroundStyle(isPR ? Neon.pink : Neon.muted)
+                            if let volume = exercise.volumeKg, volume > 0 {
+                                Text("VOL \(ProgressFormat.volume(volume, unit: unit).uppercased())")
+                                    .font(Neon.mono(10, relativeTo: .caption2))
+                                    .foregroundStyle(Neon.muted)
+                            }
+                        }
                     }
                     .padding(.vertical, 7)
                     .overlay(alignment: .bottom) { Rectangle().fill(Neon.line).frame(height: 1) }
                 }
             }
 
-            ForEach(item.personalRecords) { pr in
+            ForEach(wins(item).isEmpty ? item.personalRecords : []) { pr in
                 Text("🏆 \(pr.describe(unit: unit).uppercased())")
                     .font(Neon.mono(12, relativeTo: .caption))
                     .foregroundStyle(Neon.pink)
@@ -238,7 +259,7 @@ struct HistoryView: View {
                         .foregroundStyle(Neon.cyan)
                 } else if model.stravaConnection?.connected == true {
                     Button(item.stravaExportStatus == .failed ? "Retry Strava" : "↗ Send to Strava") {
-                        Task { await model.sendToStrava(item: item, api: api) }
+                        Task { await model.sendToStrava(item: item, api: api, unit: unit) }
                     }
                     .buttonStyle(NeonLinkStyle(color: Neon.cyan))
                 }
@@ -248,8 +269,12 @@ struct HistoryView: View {
             }
             .padding(.top, 2)
         }
-        .neonPanel(edge: item.personalRecords.isEmpty ? AnyShapeStyle(Neon.line) : AnyShapeStyle(Neon.coolEdge))
+        .neonPanel(edge: item.personalRecords.isEmpty && wins(item).isEmpty ? AnyShapeStyle(Neon.line) : AnyShapeStyle(Neon.coolEdge))
         .opacity(item.planRunId == nil ? 0.85 : 1)
+    }
+
+    private func wins(_ item: WorkoutHistoryItem) -> [Achievement] {
+        ProgressFormat.sorted(item.achievements ?? [])
     }
 
     private func subtitle(_ item: WorkoutHistoryItem) -> String {

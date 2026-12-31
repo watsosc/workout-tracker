@@ -44,6 +44,24 @@ Change weight, skip / swap / add-a-set per exercise (⋯ menu), add exercises, a
 workouts — all on-device, so they work offline and upload with the workout. Finished workouts can
 be edited or deleted from History (online).
 
+## Records & goals
+
+Mirrors web `/progress` (records are derived on the server from logged sets):
+
+- **Progress tab**: best workout / lifetime volume / workout count / recent-win tiles, active goals
+  (auto round-number + plate goals, custom goals with remove), per-exercise records (heaviest,
+  est. 1RM, best session, all-time volume, rep maxes, plate/milestone ladders), recent wins and
+  completed custom goals. **Set your own goal** (lift X for N reps, workout volume, lifetime volume).
+- **Equipment and weight per hand** per exercise (Equip / Weight menus on each record). Dumbbell and
+  paired-kettlebell weights can be logged per hand: shown as "per hand" in the workout, and volume
+  counts both implements.
+- **During a workout**: "On the line" hints (a new heaviest lift and/or goals the pending set would
+  hit) and toasts when a set earns a PR, milestone or goal. Because workouts are recorded on-device,
+  these are worked out on the phone (`Shared/LiveRecords.swift`) against the records/goals cached at
+  the last sync, so they work offline too.
+- **After uploading**: the server's recap (volume, sets, reps, every achievement, next goals);
+  "Goals in play today" on the start screen; achievements and per-exercise volume in History.
+
 ## Tests
 
 - Unit tests (`WorkoutTrackerIOSTests` target, run with ⌘U or `xcodebuild test`): local workout

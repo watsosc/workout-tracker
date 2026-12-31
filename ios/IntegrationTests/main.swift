@@ -122,6 +122,62 @@ func run() async {
     let latest = try! await good.fetchWorkoutHistory(limit: 1)[0]
     check(latest.planWorkoutName == "Hotel gym" && latest.planRunId == nil, "logged as ad-hoc, outside the plan")
     check(latest.completedSets == 1 && latest.totalSets == 4, "1 done, 1 open, 2 skipped")
+
+    print("records, goals, equipment")
+    let overview = try! await good.fetchProgressOverview(unit: .kg)
+    let squat = overview.exerciseRecords.first { $0.exerciseName == "Squat" }
+    check(overview.stats.totalWorkouts >= 2 && squat?.heaviest != nil, "progress overview decoded with squat records")
+    let squatId = squat!.exerciseId
+    check(squat!.equipment == "BARBELL" && !squat!.weightPerHand, "squat auto-detected as barbell, total weight")
+    check(overview.goals.contains { $0.exerciseId == squatId && !$0.achieved && $0.category == "PLATE" }, "next plate goal for squat")
+    let plan = try! await good.fetchActivePlan()
+    check(plan?.workouts.first?.exercises.first?.equipment == "BARBELL", "active plan exercises carry equipment")
+
+    let recapId = reloaded.lastUpload?.sessionId
+    check(recapId != nil, "upload summary has the server session id")
+    let recap = try! await good.fetchSessionRecap(sessionId: recapId!, unit: .lb)
+    check(recap != nil && recap!.completedSets == 7 && recap!.totalVolumeKg > 0, "session recap decoded")
+    let lbHistory = try! await good.fetchWorkoutHistory(limit: 10, unit: .lb)
+    check(lbHistory.allSatisfy { $0.achievements != nil } && lbHistory.flatMap(\.exercises).allSatisfy { $0.volumeKg != nil }, "history has achievements + per-exercise volume")
+
+    try! await good.setExerciseEquipment(exerciseId: squatId, equipment: .dumbbell)
+    var record = try! await good.fetchProgressOverview(unit: .kg).exerciseRecords.first { $0.exerciseId == squatId }!
+    check(record.equipment == "DUMBBELL" && record.equipmentOverride == "DUMBBELL" && record.weightPerHand, "equipment override: dumbbell squat defaults to per hand")
+    try! await good.setExerciseWeightPerHand(exerciseId: squatId, perHand: false)
+    record = try! await good.fetchProgressOverview(unit: .kg).exerciseRecords.first { $0.exerciseId == squatId }!
+    check(!record.weightPerHand && record.weightPerHandOverride == false, "per-hand override off")
+    try! await good.setExerciseWeightPerHand(exerciseId: squatId, perHand: nil)
+    try! await good.setExerciseEquipment(exerciseId: squatId, equipment: nil)
+    record = try! await good.fetchProgressOverview(unit: .kg).exerciseRecords.first { $0.exerciseId == squatId }!
+    check(record.equipment == "BARBELL" && record.equipmentOverride == nil && record.weightPerHandOverride == nil, "overrides cleared back to auto")
+
+    let goal = try! await good.createGoal(kind: .liftWeight, targetValue: 300, unit: .kg, exerciseId: squatId, targetReps: 3, note: "Someday")
+    check(goal.isCustom && goal.customGoalId != nil && goal.targetReps == 3, "custom goal created")
+    do { _ = try await good.createGoal(kind: .liftWeight, targetValue: 1, unit: .kg, exerciseId: squatId, targetReps: 1, note: nil); check(false, "satisfied goal rejected") }
+    catch { check(true, "already-met goal rejected: \(error.localizedDescription)") }
+    try! await good.deleteGoal(goalId: goal.customGoalId!)
+    check(!(try! await good.fetchProgressOverview(unit: .kg).goals.contains { $0.key == goal.key }), "custom goal deleted")
+
+    print("live records against the cached overview")
+    let store5 = OfflineWorkoutStore(fileURL: file.appendingPathExtension("5"))
+    store5.cacheProgress(overview: try! await good.fetchProgressOverview(unit: .kg), plan: plan)
+    check(store5.exerciseTraits[squatId]?.equipment == "BARBELL", "exercise traits cached")
+    let heaviest = store5.progressOverview!.exerciseRecords.first { $0.exerciseId == squatId }!.heaviest!.weightKg
+    store5.startEmptyWorkout(name: "PR day")
+    store5.addExercise(name: "Squat", sets: 1, reps: 3, weightKg: heaviest + 10)
+    check(store5.activeWorkout!.entries[0].equipmentType == "BARBELL", "added exercise picks up its equipment by name")
+    let resolve: (LocalEntry) -> Int? = { $0.exerciseId ?? store5.exerciseId(named: $0.exerciseName) }
+    let line = LiveRecords.onTheLine(in: store5.activeWorkout!, overview: store5.progressOverview, unit: .kg, exerciseId: resolve)
+    check(line.contains { $0.kind == "PR_WEIGHT" }, "heaviest squat is on the line")
+    store5.completeSet(at: store5.activeWorkout!.pendingSetPosition()!, reps: 3)
+    let wins = LiveRecords.wins(in: store5.activeWorkout!, overview: store5.progressOverview, unit: .kg, exerciseId: resolve)
+    check(wins.contains { $0.key == "PR_WEIGHT:\(squatId)" }, "completed set earns a live heaviest-squat PR")
+    store5.apiProvider = { good }
+    store5.finishActiveWorkout()
+    _ = await { () async -> Bool in for _ in 0..<100 { if store5.outbox.isEmpty { return true }; try? await Task.sleep(for: .milliseconds(50)) }; return false }()
+    let serverRecap = try! await good.fetchSessionRecap(sessionId: store5.lastUpload!.sessionId!, unit: .kg)!
+    check(serverRecap.achievements.contains { $0.kind == "PR_WEIGHT" }, "server agrees: recap has the heaviest-squat PR")
+
     print("\nALL CHECKS PASSED")
 }
 

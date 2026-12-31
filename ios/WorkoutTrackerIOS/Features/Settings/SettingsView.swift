@@ -197,6 +197,13 @@ struct SettingsView: View {
                         if !strava.configured {
                             Text("Strava is not configured on the backend.")
                         } else if strava.connected {
+                            // No token expiry: access tokens refresh automatically before each upload.
+                            HStack {
+                                Text("Connected")
+                                Spacer()
+                                Text(strava.athleteUsername.map { "as \($0)" } ?? strava.athleteId.map { "athlete \($0)" } ?? "")
+                                    .foregroundStyle(Neon.muted)
+                            }
                             Toggle("Auto-send on finish", isOn: Binding(
                                 get: { strava.autoSendOnFinish },
                                 set: { _ in Task { await model.toggleStravaAutoSend(api: api); await model.load(using: api, unit: settings.weightUnit) } }
